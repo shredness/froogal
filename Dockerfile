@@ -15,7 +15,6 @@ COPY src/server ./src/server
 COPY src/shared ./src/shared
 RUN mkdir /data && chown node:node /data
 USER node
-EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  CMD ["node", "src/server/health.ts"]
 CMD ["node", "src/server/main.ts"]

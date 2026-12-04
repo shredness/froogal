@@ -1,10 +1,12 @@
 import { join } from 'node:path';
 import { createApp } from './app.ts';
 import { openDb } from './db.ts';
+import { listen } from './listen.ts';
 
 const root = join(import.meta.dirname, '..', '..');
 const dataDir = process.env.DATA_DIR || join(root, 'data');
 const port = Number(process.env.PORT || 8080);
+const socketPath = process.env.SOCKET_PATH || undefined;
 const publicUrl = process.env.PUBLIC_URL || `http://localhost:${port}`;
 
 const db = openDb(dataDir);
@@ -23,7 +25,7 @@ if (process.argv[2] === 'recover') {
   const server = createApp({ db, webRoot: join(root, 'dist'), publicUrl });
   server.headersTimeout = 15_000;
   server.requestTimeout = 30_000;
-  server.listen(port, () => console.log(`Froogal listening on ${port}`));
+  listen(server, { socketPath, port }, () => console.log(`Froogal listening on ${socketPath ?? port}`));
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => server.close(() => { db.close(); process.exit(0); }));
   }

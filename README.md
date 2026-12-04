@@ -27,12 +27,14 @@ npm run build        # type check and build; then `npm start` serves it on :8080
 Pushing to `main` builds `ghcr.io/shredness/froogal`. Pull the new image with your container manager.
 After the first build, check that the package is public (or give the host registry credentials).
 
-1. Create the data folder and give it to the container user: `mkdir -p DATA_DIR && chown 99:100 DATA_DIR`.
-2. Create the network: `docker network create --internal froogal`.
-3. Start the stack from [deploy/froogal.yml](deploy/froogal.yml) with values from [deploy/froogal.env.example](deploy/froogal.env.example).
-4. Join the reverse proxy to the `froogal` network in its own compose file, so it survives a recreate.
-5. Add the DNS record and certificate name, then the site from [deploy/swag](deploy/swag).
-6. Open the one-time owner link printed in the container log.
+The container has no network. The reverse proxy reaches it through a socket file, so a broken-into app
+cannot connect to the host, the LAN, other containers or the proxy itself.
+
+1. Create the folders and give them to the container user: `mkdir -p DATA_DIR/run && chown -R 99:100 DATA_DIR`.
+2. Start the stack from [deploy/froogal.yml](deploy/froogal.yml) with values from [deploy/froogal.env.example](deploy/froogal.env.example).
+3. In the reverse proxy's own stack, mount only the socket folder: `DATA_DIR/run:/froogal-run`.
+4. Add the DNS record and certificate name, then the site from [deploy/swag](deploy/swag).
+5. Open the one-time owner link printed in the container log.
 
 ## Everyday
 
