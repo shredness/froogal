@@ -192,14 +192,25 @@ let lookup = '';
 let redraw = () => {};
 export const onRedraw = (fn: () => void) => (redraw = fn);
 
-export async function searchZip(zip: string) {
+let latest = 0;
+
+export async function searchZip(zip: string, radius: number) {
+  const mine = ++latest; // a newer search replaces an older one still running
   found = [];
   lookup = 'Looking…';
   redraw();
   try {
-    found = await storesNear(zip);
-    lookup = found.length ? '' : 'No grocery stores listed there. Add yours by hand.';
+    const all = await storesNear(zip, radius, (partial) => {
+      if (mine !== latest) return;
+      found = partial;
+      lookup = 'Still looking…';
+      redraw();
+    });
+    if (mine !== latest) return;
+    found = all;
+    lookup = all.length ? '' : `No grocery stores listed within ${radius} miles. Try farther, or add yours by hand.`;
   } catch (e) {
+    if (mine !== latest) return;
     lookup = e instanceof Error && e.name === 'Error' ? e.message : 'Lookup needs a connection.';
   }
   redraw();
@@ -281,43 +292,87 @@ export function storesView(): Node[] {
 
 // ---- family ----
 
-async function invite() {
+const failed = (e: unknown) => alert(e instanceof Error && e.name === 'Error' ? e.message : 'That needs a connection.');
+
+const copyable = (value: string) =>
+  h('input', { readonly: true, value, onfocus: (e: Event) => (e.target as HTMLInputElement).select() });
+
+async function showInvite(who: { name: string } | { memberId: number }, name: string) {
   try {
-    const { url } = await api<{ url: string }>('/api/invite', {});
-    openDialog('Invite someone',
-      h('p', {}, 'Send this link to one person. It works once and expires in 48 hours.'),
-      h('input', { readonly: true, value: url, onfocus: (e: Event) => (e.target as HTMLInputElement).select() }),
+    const { url, pin } = await api<{ url: string; pin: string }>('/api/invite', who);
+    openDialog(`Invite for ${name}`,
+      h('p', {}, `1. Send ${name} this link. It works once and expires in 48 hours.`),
+      copyable(url),
       h('div', { class: 'row' },
         typeof navigator.share === 'function' &&
-          button('Share', () => void navigator.share({ title: 'Join our grocery list', url }).catch(() => {}), 'pri'),
-        button('Copy', () => void navigator.clipboard.writeText(url)),
+          button('Share link', () => void navigator.share({ title: 'Join our grocery list', url }).catch(() => {}), 'pri'),
+        button('Copy link', () => void navigator.clipboard.writeText(url)),
       ),
+      h('p', {}, '2. Tell them this code another way, such as in person or on a call. The link is useless without it.'),
+      h('p', { class: 'code' }, pin),
     );
   } catch (e) {
-    alert(e instanceof Error && e.name === 'Error' ? e.message : 'Inviting needs a connection.');
+    failed(e);
+  }
+}
+
+function inviteSomeone() {
+  const name = h('input', { required: true, maxlength: 40, autocomplete: 'off' });
+  openDialog('Invite someone', h('form', {
+    onsubmit: (e: Event) => {
+      e.preventDefault();
+      if (name.value.trim()) void showInvite({ name: name.value.trim() }, name.value.trim());
+    },
+  }, field('Their name', name), h('button', { class: 'pri' }, 'Make invite')));
+}
+
+async function addDevice() {
+  try {
+    const { code } = await api<{ code: string }>('/api/device', {});
+    openDialog('Add one of my devices',
+      h('p', {}, `On your other device, open ${location.host} and enter this code. It works once, for 10 minutes.`),
+      h('p', { class: 'code' }, `${code.slice(0, 4)}-${code.slice(4)}`),
+      h('p', { class: 'hint' }, 'It signs that device in as you, so do not share it.'),
+    );
+  } catch (e) {
+    failed(e);
   }
 }
 
 export function familyView(signedOut: () => void): Node[] {
   const me = data.me!;
+  const mine = data.members.find((m) => m.id === me.id)?.devices ?? 1;
+  const devices = (n = 0) => (n === 1 ? '1 device' : `${n} devices`);
   return [
     h('h2', {}, 'Family'),
     h('ul', { class: 'cards' }, ...data.members.map((m) => h('li', { class: 'card' },
       h('b', {}, m.name),
-      h('span', {}, [m.owner && 'owner', m.id === me.id && 'this phone'].filter(Boolean).join(' · ')),
-      me.owner && !m.owner && h('div', { class: 'row' }, button('Remove', () => {
-        if (confirm(`Sign ${m.name} out?`)) void api('/api/revoke', { id: m.id }).then(sync, () => alert('That needs a connection.'));
-      })),
+      h('span', {}, [m.owner && 'owner', m.id === me.id && 'you', devices(m.devices)].filter(Boolean).join(' · ')),
+      me.owner && m.id !== me.id && h('div', { class: 'row' },
+        button('New device link', () => void showInvite({ memberId: m.id }, m.name)),
+        button('Remove', () => {
+          if (confirm(`Remove ${m.name} and sign out their devices?`)) void api('/api/remove', { id: m.id }).then(sync, failed);
+        }),
+      ),
     ))),
     h('div', { class: 'row' },
-      me.owner && button('Invite someone', () => void invite(), 'pri'),
-      button('Sign out this phone', () => {
-        const warning = me.owner
-          ? 'Sign out? You will need a recovery link from the server to get back in.'
-          : 'Sign out? You will need a new invite to return.';
+      me.owner && button('Invite someone', inviteSomeone, 'pri'),
+      button('Add one of my devices', () => void addDevice()),
+    ),
+    h('div', { class: 'row' },
+      mine > 1 && button('Sign out my other devices', () => {
+        if (confirm('Sign out every other device of yours?')) void api('/api/signout-others', {}).then(sync, failed);
+      }),
+      button('Sign out this device', () => {
+        const warning = mine > 1
+          ? 'Sign out this device?'
+          : me.owner
+            ? 'This is your only device. You will need a recovery link from the server to get back in. Sign out?'
+            : 'This is your only device. You will need a new link to return. Sign out?';
         if (!confirm(warning)) return;
-        void api('/api/signout', {}).then(() => { forget(); signedOut(); }, () => alert('That needs a connection.'));
+        void api('/api/signout', {}).then(() => { forget(); signedOut(); }, failed);
       }),
     ),
   ];
 }
+

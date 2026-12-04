@@ -38,7 +38,9 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 
 ## Everyday
 
-- Invite family from the **Family** tab. Links work once and expire after 48 hours.
-- Lost the owner's phone: `docker exec froogal node src/server/main.ts recover`.
+- Invite someone from the **Family** tab. The link names that person, works once, expires after 48 hours,
+  and needs a 6-digit code that you tell them separately. Five wrong codes destroy the invite.
+- Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.
+- Lost the owner's only device: `docker exec <container> node src/server/main.ts recover`.
 - Back up by copying the data folder while the container is stopped.
 - Price books can be imported and exported on the **Prices** tab. See [the sample](deploy/price-book.sample.json).

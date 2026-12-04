@@ -66,3 +66,4 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .dhead { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
 .dhead h2 { margin-top: 8px; }
 #join { padding-top: 40px; }
+.code { font: 700 28px ui-monospace, monospace; letter-spacing: 4px; text-align: center; user-select: all; margin: 8px 0; }

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,9 +7,17 @@ import { emptyState, type State } from '../shared/types.ts';
 export const token = () => randomBytes(32).toString('base64url');
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
 
+// Device codes are typed by hand, so no 0/O, 1/I/L or U.
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+const randomFrom = (chars: string, n: number) => Array.from({ length: n }, () => chars[randomInt(chars.length)]).join('');
+export const normalizeCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+const MINUTE = 60_000;
 const DAY = 86_400_000;
-export const INVITE_TTL = 2 * DAY;
+export const LINK_TTL = 2 * DAY;
+export const DEVICE_TTL = 10 * MINUTE;
 const SESSION_TTL = 365 * DAY;
+const PIN_TRIES = 5;
 
 export interface Member {
   id: number;
@@ -17,7 +25,59 @@ export interface Member {
   owner: boolean;
 }
 
-/** Only hashes of invite and session tokens are stored. */
+/**
+ * What a one-use secret allows:
+ * setup   - create the first owner (read from the server log)
+ * person  - one named person, who also needs the 6-digit code
+ * device  - another device for someone already signed in
+ * recover - the owner, from the server's command line
+ */
+type Kind = 'setup' | 'person' | 'device' | 'recover';
+
+interface InviteRow {
+  kind: Kind;
+  name: string | null;
+  member: number | null;
+  pin: string | null;
+  tries: number;
+}
+
+export type Joined = { session: string } | { error: string };
+
+const EXPIRED = 'That link or code has expired or was already used.';
+
+function migrate(db: DatabaseSync) {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  if (version >= 2) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, member INTEGER NOT NULL, seen INTEGER NOT NULL)');
+    const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'members'").get();
+    if (old) {
+      // Version 1 kept one session on the member. Carry sign-ins across.
+      db.exec(`
+        INSERT OR IGNORE INTO sessions (hash, member, seen) SELECT session, id, seen FROM members WHERE session IS NOT NULL;
+        DELETE FROM members WHERE session IS NULL AND owner = 0;
+        CREATE TABLE members_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
+        INSERT INTO members_v2 (id, name, owner) SELECT id, name, owner FROM members;
+        DROP TABLE members;
+        ALTER TABLE members_v2 RENAME TO members;
+        DROP TABLE IF EXISTS invites;
+      `);
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, member INTEGER, pin TEXT, tries INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
+      PRAGMA user_version = 2;
+    `);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+/** Only hashes of links, codes and session tokens are stored. */
 export function openDb(dir: string) {
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(join(dir, 'froogal.db'));
@@ -25,70 +85,148 @@ export function openDb(dir: string) {
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS family (id INTEGER PRIMARY KEY CHECK (id = 1), rev INTEGER NOT NULL, state TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL, session TEXT UNIQUE, seen INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, owner INTEGER NOT NULL, member INTEGER, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS applied (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
   `);
+  migrate(db);
   db.prepare('INSERT OR IGNORE INTO family (id, rev, state) VALUES (1, 1, ?)').run(JSON.stringify(emptyState()));
 
-  const invite = (owner: boolean, member: number | null = null) => {
-    const t = token();
-    db.prepare('INSERT INTO invites (hash, owner, member, expires) VALUES (?, ?, ?, ?)').run(
-      hash(t), owner ? 1 : 0, member, Date.now() + INVITE_TTL,
+  function put(secret: string, kind: Kind, ttl: number, more: { name?: string; member?: number; pin?: string } = {}) {
+    db.prepare('DELETE FROM invites WHERE expires <= ?').run(Date.now());
+    db.prepare('INSERT INTO invites (hash, kind, name, member, pin, expires) VALUES (?, ?, ?, ?, ?, ?)').run(
+      hash(secret), kind, more.name ?? null, more.member ?? null, more.pin ? hash(more.pin) : null, Date.now() + ttl,
     );
-    return t;
+  }
+
+  const find = (secret: string) =>
+    db.prepare('SELECT kind, name, member, pin, tries FROM invites WHERE hash = ? AND expires > ?').get(hash(secret), Date.now()) as
+      | InviteRow
+      | undefined;
+
+  const burn = (secret: string) => db.prepare('DELETE FROM invites WHERE hash = ?').run(hash(secret));
+
+  function startSession(member: number) {
+    const session = token();
+    db.prepare('INSERT INTO sessions (hash, member, seen) VALUES (?, ?, ?)').run(hash(session), member, Date.now());
+    return session;
+  }
+
+  const member = (id: number) => {
+    const row = db.prepare('SELECT id, name, owner FROM members WHERE id = ?').get(id) as
+      | { id: number; name: string; owner: number }
+      | undefined;
+    return row && { id: row.id, name: row.name, owner: !!row.owner };
   };
 
+  const nameTaken = (name: string) =>
+    (db.prepare('SELECT name FROM members').all() as { name: string }[]).some(
+      (m) => m.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+    );
+
   return {
-    invite,
     close: () => db.close(),
-
+    nameTaken,
+    findMember: member,
     hasOwner: () => !!db.prepare('SELECT 1 FROM members WHERE owner = 1').get(),
+    owner: () => db.prepare('SELECT id FROM members WHERE owner = 1 ORDER BY id LIMIT 1').get() as { id: number } | undefined,
 
-    /** Drop unused invites so only the newest setup link works. */
-    clearOwnerInvites: () => db.exec('DELETE FROM invites WHERE owner = 1'),
-
-    owner(): { id: number } | undefined {
-      return db.prepare('SELECT id FROM members WHERE owner = 1 ORDER BY id LIMIT 1').get() as { id: number } | undefined;
+    /** Only the newest setup link works. */
+    setupLink(): string {
+      db.exec("DELETE FROM invites WHERE kind = 'setup'");
+      const t = token();
+      put(t, 'setup', LINK_TTL);
+      return t;
     },
 
-    /** Use an invite once. Returns a new session token, or null. */
-    join(inviteToken: string, name: string): string | null {
-      const row = db.prepare('DELETE FROM invites WHERE hash = ? AND expires > ? RETURNING owner, member')
-        .get(hash(inviteToken), Date.now()) as { owner: number; member: number | null } | undefined;
-      if (!row) return null;
-      const session = token();
-      if (row.member !== null) {
-        // Recovery link: the existing member gets a new session.
-        db.prepare('UPDATE members SET session = ?, seen = ? WHERE id = ?').run(hash(session), Date.now(), row.member);
-      } else {
-        db.prepare('INSERT INTO members (name, owner, session, seen) VALUES (?, ?, ?, ?)')
-          .run(name, row.owner, hash(session), Date.now());
+    recoveryLink(ownerId: number): string {
+      const t = token();
+      put(t, 'recover', LINK_TTL, { member: ownerId });
+      return t;
+    },
+
+    /** A link for one person, plus the code to tell them separately. */
+    personInvite(who: { name: string } | { member: number }) {
+      const t = token();
+      const pin = randomFrom('0123456789', 6);
+      // A newer invite for the same person replaces the old one.
+      if ('member' in who) db.prepare("DELETE FROM invites WHERE kind = 'person' AND member = ?").run(who.member);
+      else db.prepare("DELETE FROM invites WHERE kind = 'person' AND name = ?").run(who.name);
+      put(t, 'person', LINK_TTL, { ...who, pin });
+      return { token: t, pin };
+    },
+
+    deviceCode(memberId: number): string {
+      db.prepare("DELETE FROM invites WHERE kind = 'device' AND member = ?").run(memberId);
+      const code = randomFrom(ALPHABET, 8);
+      put(code, 'device', DEVICE_TTL, { member: memberId });
+      return code;
+    },
+
+    /** Use a link or code once and get a session. */
+    join(secret: string, { name = '', pin = '' }): Joined {
+      // Typed codes are forgiving about case and dashes; link tokens are exact.
+      const asCode = normalizeCode(secret);
+      let key = secret;
+      let invite = find(key);
+      if (!invite && asCode.length === 8) {
+        const byCode = find(asCode);
+        if (byCode?.kind === 'device') [key, invite] = [asCode, byCode];
       }
-      return session;
+      if (!invite) return { error: EXPIRED };
+
+      if (invite.pin && hash(pin) !== invite.pin) {
+        if (invite.tries + 1 >= PIN_TRIES) {
+          burn(key);
+          return { error: 'Too many wrong codes. Ask for a new invite.' };
+        }
+        db.prepare('UPDATE invites SET tries = tries + 1 WHERE hash = ?').run(hash(key));
+        return { error: 'That 6-digit code is not right.' };
+      }
+
+      if (invite.member !== null) {
+        if (!member(invite.member)) return { error: EXPIRED };
+        burn(key);
+        return { session: startSession(invite.member) };
+      }
+
+      const chosen = invite.name ?? name;
+      if (!chosen) return { error: 'Enter your name.' };
+      if (nameTaken(chosen)) return { error: `${chosen} is already in the family. Ask for a new device link instead.` };
+      burn(key);
+      const owner = invite.kind === 'setup' || invite.kind === 'recover';
+      const created = db.prepare('INSERT INTO members (name, owner) VALUES (?, ?)').run(chosen, owner ? 1 : 0);
+      return { session: startSession(Number(created.lastInsertRowid)) };
     },
 
     member(session: string): Member | null {
-      const row = db.prepare('SELECT id, name, owner, seen FROM members WHERE session = ?').get(hash(session)) as
-        | { id: number; name: string; owner: number; seen: number }
+      const row = db.prepare('SELECT member, seen FROM sessions WHERE hash = ?').get(hash(session)) as
+        | { member: number; seen: number }
         | undefined;
       if (!row || Date.now() - row.seen > SESSION_TTL) return null;
-      if (Date.now() - row.seen > DAY) db.prepare('UPDATE members SET seen = ? WHERE id = ?').run(Date.now(), row.id);
-      return { id: row.id, name: row.name, owner: !!row.owner };
+      if (Date.now() - row.seen > DAY) db.prepare('UPDATE sessions SET seen = ? WHERE hash = ?').run(Date.now(), hash(session));
+      return member(row.member) ?? null;
     },
 
-    members(): Member[] {
-      return (db.prepare('SELECT id, name, owner FROM members WHERE session IS NOT NULL ORDER BY id').all() as unknown as
-        { id: number; name: string; owner: number }[]).map((m) => ({ id: m.id, name: m.name, owner: !!m.owner }));
+    members(): (Member & { devices: number })[] {
+      return (db.prepare(
+        'SELECT m.id, m.name, m.owner, COUNT(s.hash) AS devices FROM members m LEFT JOIN sessions s ON s.member = m.id GROUP BY m.id ORDER BY m.id',
+      ).all() as unknown as { id: number; name: string; owner: number; devices: number }[])
+        .map((m) => ({ id: m.id, name: m.name, owner: !!m.owner, devices: m.devices }));
     },
 
-    /** Sign a member's phone out. Owners cannot be removed this way. */
-    revoke(id: number) {
-      db.prepare('UPDATE members SET session = NULL WHERE id = ? AND owner = 0').run(id);
+    /** Remove a person, their devices and unused invites. The owner stays. */
+    remove(id: number) {
+      if (member(id)?.owner !== false) return;
+      db.prepare('DELETE FROM sessions WHERE member = ?').run(id);
+      db.prepare('DELETE FROM invites WHERE member = ?').run(id);
+      db.prepare('DELETE FROM members WHERE id = ?').run(id);
     },
 
-    signOut(id: number) {
-      db.prepare('UPDATE members SET session = NULL WHERE id = ?').run(id);
+    signOut(session: string) {
+      db.prepare('DELETE FROM sessions WHERE hash = ?').run(hash(session));
+    },
+
+    signOutOthers(memberId: number, session: string) {
+      db.prepare('DELETE FROM sessions WHERE member = ? AND hash <> ?').run(memberId, hash(session));
     },
 
     read(): { rev: number; state: State } {

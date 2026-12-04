@@ -14,13 +14,12 @@ const db = openDb(dataDir);
 if (process.argv[2] === 'recover') {
   // `docker exec froogal node src/server/main.ts recover` when the owner loses their phone.
   const owner = db.owner();
-  const t = db.invite(true, owner?.id ?? null);
-  console.log(`Owner sign-in link, valid 48 hours, one use:\n${publicUrl}/#invite=${t}`);
+  const link = owner ? `#recover=${db.recoveryLink(owner.id)}` : `#setup=${db.setupLink()}`;
+  console.log(`Owner sign-in link, valid 48 hours, one use:\n${publicUrl}/${link}`);
   db.close();
 } else {
   if (!db.hasOwner()) {
-    db.clearOwnerInvites();
-    console.log(`No family yet. Open this once to become the owner (48 hours):\n${publicUrl}/#invite=${db.invite(true)}`);
+    console.log(`No family yet. Open this once to become the owner (48 hours):\n${publicUrl}/#setup=${db.setupLink()}`);
   }
   const server = createApp({ db, webRoot: join(root, 'dist'), publicUrl });
   server.headersTimeout = 15_000;

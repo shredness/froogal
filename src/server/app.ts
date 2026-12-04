@@ -116,11 +116,12 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
 
     if (path === '/api/join') {
       if (!joinLimit(client(req)) || !joinLimitAll('all')) throw new HttpError(429, 'Too many tries. Wait ten minutes.');
-      const name = typeof body.name === 'string' ? body.name.trim().slice(0, 40) : '';
-      if (!name || typeof body.token !== 'string') throw new HttpError(400, 'Name and invite needed');
-      const s = db.join(body.token, name);
-      if (!s) throw new HttpError(403, 'That invite has expired or was already used.');
-      return send(res, 200, { ok: true }, { 'Set-Cookie': cookie(s, 365 * 86400) });
+      const text = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 100) : '');
+      const secret = text(body.token);
+      if (!secret) throw new HttpError(400, 'A link or code is needed');
+      const joined = db.join(secret, { name: text(body.name).slice(0, 40), pin: text(body.pin).replace(/\D/g, '') });
+      if ('error' in joined) throw new HttpError(403, joined.error);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': cookie(joined.session, 365 * 86400) });
     }
 
     const member = requireMember(req);
@@ -144,16 +145,32 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
 
     if (path === '/api/invite') {
       if (!member.owner) throw new HttpError(403, 'Only the owner can invite');
-      return send(res, 200, { url: `${origin}/#invite=${db.invite(false)}` });
+      let invite;
+      if (Number.isInteger(body.memberId)) {
+        if (!db.findMember(body.memberId as number)) throw new HttpError(404, 'No such person');
+        invite = db.personInvite({ member: body.memberId as number });
+      } else {
+        const name = typeof body.name === 'string' ? body.name.trim().slice(0, 40) : '';
+        if (!name) throw new HttpError(400, 'Who is it for?');
+        if (db.nameTaken(name)) throw new HttpError(409, `${name} is already in the family. Use "New device link" next to their name.`);
+        invite = db.personInvite({ name });
+      }
+      return send(res, 200, { url: `${origin}/#invite=${invite.token}`, pin: invite.pin });
     }
-    if (path === '/api/revoke') {
+    // Anyone signed in may add a device of their own.
+    if (path === '/api/device') return send(res, 200, { code: db.deviceCode(member.id) });
+    if (path === '/api/remove') {
       if (!member.owner) throw new HttpError(403, 'Only the owner can remove people');
       if (!Number.isInteger(body.id)) throw new HttpError(400, 'Bad id');
-      db.revoke(body.id as number);
+      db.remove(body.id as number);
+      return send(res, 200, snapshot(member));
+    }
+    if (path === '/api/signout-others') {
+      db.signOutOthers(member.id, session(req)!);
       return send(res, 200, snapshot(member));
     }
     if (path === '/api/signout') {
-      db.signOut(member.id);
+      db.signOut(session(req)!);
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) });
     }
     throw new HttpError(404, 'Not found');

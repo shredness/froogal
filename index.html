@@ -16,8 +16,9 @@
     <h1>Froogal</h1>
     <p>Join your family's grocery list.</p>
     <form id="joinForm">
-      <label class="field"><span>Your name</span><input id="name" required maxlength="40" autocomplete="given-name"></label>
-      <label class="field"><span>Invite link</span><input id="inviteLink" required autocomplete="off" autocapitalize="off"></label>
+      <label class="field"><span>Invite link or device code</span><input id="inviteLink" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="field" id="pinField" hidden><span>6-digit code from the person who invited you</span><input id="pin" inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
+      <label class="field" id="nameField" hidden><span>Your name</span><input id="name" maxlength="40" autocomplete="given-name"></label>
       <p class="hint">On iPhone, add Froogal to your Home Screen first, then paste the link here.</p>
       <button class="pri">Join</button>
       <p id="joinError" class="error" role="alert"></p>
@@ -34,6 +35,7 @@
       <form id="zipForm" hidden>
         <label class="field"><span>Find stores by zip code</span>
           <input id="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required autocomplete="postal-code"></label>
+        <label class="field"><span>Distance</span><select id="radius"></select></label>
         <button class="pri">Find stores</button>
         <p class="hint">Your zip code is sent to OpenStreetMap to find nearby stores.</p>
       </form>

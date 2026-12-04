@@ -34,34 +34,80 @@ function post(path: string, body: unknown, cookie = '', headers: Record<string, 
     body: JSON.stringify(body),
   });
 }
-async function join_(invite: string, name: string) {
-  const res = await post('/api/join', { token: invite, name });
-  return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '' };
+async function join_(token: string, more: { name?: string; pin?: string } = {}) {
+  const res = await post('/api/join', { token, ...more });
+  const body = (await res.json()) as { error?: string };
+  return { status: res.status, error: body.error, cookie: res.headers.get('set-cookie')?.split(';')[0] ?? '' };
 }
+const tokenIn = (url: string) => url.split('=')[1]!;
+const json = async (res: Response | Promise<Response>) => (await (await res).json()) as any;
+const wrong = (pin: string) => (pin === '000000' ? '111111' : '000000');
 
 describe('server', () => {
   let owner = '';
   let guest = '';
+  let guestPhone = '';
 
   it('refuses data without a session', async () => {
     expect((await post('/api/sync', {})).status).toBe(401);
     expect((await post('/api/invite', {}, 'froogal=made-up')).status).toBe(401);
+    expect((await post('/api/device', {})).status).toBe(401);
   });
 
-  it('lets an invite be used once', async () => {
-    const token = db.invite(true);
-    const first = await join_(token, 'Owner');
+  it('lets the setup link be used once', async () => {
+    const t = db.setupLink();
+    const first = await join_(t, { name: 'Owner' });
     expect(first.status).toBe(200);
     owner = first.cookie;
-    expect((await join_(token, 'Intruder')).status).toBe(403);
+    expect((await join_(t, { name: 'Intruder' })).status).toBe(403);
+  });
+
+  it('names the person and needs their code', async () => {
+    const { url, pin } = await json(post('/api/invite', { name: 'Guest' }, owner));
+    expect(url).toMatch(/^http:\/\/froogal\.test\/#invite=/);
+    ip = 1;
+    expect((await join_(tokenIn(url))).status).toBe(403);
+    expect((await join_(tokenIn(url), { pin: wrong(pin) })).status).toBe(403);
+    // The joiner cannot choose a different name.
+    const joined = await join_(tokenIn(url), { pin, name: 'Someone else' });
+    expect(joined.status).toBe(200);
+    guest = joined.cookie;
+    expect(db.members().map((m) => m.name)).toEqual(['Owner', 'Guest']);
+  });
+
+  it('destroys an invite after five wrong codes', async () => {
+    const { url, pin } = await json(post('/api/invite', { name: 'Target' }, owner));
+    ip = 2;
+    for (let i = 0; i < 5; i++) await join_(tokenIn(url), { pin: wrong(pin) });
+    expect((await join_(tokenIn(url), { pin })).status).toBe(403);
+  });
+
+  it('will not create the same person twice', async () => {
+    expect((await post('/api/invite', { name: 'guest' }, owner)).status).toBe(409);
   });
 
   it('lets only the owner invite and remove', async () => {
-    const { url } = (await (await post('/api/invite', {}, owner)).json()) as { url: string };
-    expect(url).toMatch(/^http:\/\/froogal\.test\/#invite=/);
-    guest = (await join_(url.split('=')[1]!, 'Guest')).cookie;
-    expect((await post('/api/invite', {}, guest)).status).toBe(403);
-    expect((await post('/api/revoke', { id: 1 }, guest)).status).toBe(403);
+    expect((await post('/api/invite', { name: 'Friend' }, guest)).status).toBe(403);
+    expect((await post('/api/remove', { id: 1 }, guest)).status).toBe(403);
+  });
+
+  it('adds a second device to the same person with a typed code', async () => {
+    const { code } = await json(post('/api/device', {}, guest));
+    ip = 3;
+    const typed = `${code.slice(0, 4)}-${code.slice(4)}`.toLowerCase();
+    const second = await join_(typed);
+    expect(second.status).toBe(200);
+    guestPhone = second.cookie;
+    expect((await join_(code)).status).toBe(403);
+    expect(db.members().map((m) => [m.name, m.devices])).toEqual([['Owner', 1], ['Guest', 2]]);
+    expect((await json(post('/api/sync', {}, guestPhone))).me.name).toBe('Guest');
+  });
+
+  it('signs out other devices but keeps this one', async () => {
+    await post('/api/signout-others', {}, guestPhone);
+    expect((await post('/api/sync', {}, guest)).status).toBe(401);
+    expect((await post('/api/sync', {}, guestPhone)).status).toBe(200);
+    guest = guestPhone;
   });
 
   it('shares changes and applies each op once', async () => {
@@ -75,7 +121,7 @@ describe('server', () => {
   });
 
   it('cuts off a removed phone', async () => {
-    await post('/api/revoke', { id: 2 }, owner);
+    await post('/api/remove', { id: 2 }, owner);
     expect((await post('/api/sync', {}, guest)).status).toBe(401);
   });
 
@@ -95,7 +141,7 @@ describe('server', () => {
   it('slows down invite guessing', async () => {
     ip = 99;
     const codes = [];
-    for (let i = 0; i < 12; i++) codes.push((await join_('guess', 'x')).status);
+    for (let i = 0; i < 12; i++) codes.push((await join_('guess')).status);
     expect(codes.at(-1)).toBe(429);
   });
 });

@@ -1,4 +1,5 @@
 import './styles.css';
+import { RADII } from './osm.ts';
 import { api, data, online, problem, subscribe, sync } from './store.ts';
 import { addLines, familyView, listView, onRedraw, pricesView, searchZip, storesView } from './views.ts';
 
@@ -7,9 +8,10 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 type Tab = 'list' | 'prices' | 'stores' | 'family';
 let tab: Tab = 'list';
 
-// Invite links carry the token after #, so it never reaches server logs.
-const inviteFrom = (text: string) => text.match(/invite=([A-Za-z0-9_-]+)/)?.[1] ?? text.trim();
-let invite = location.hash.startsWith('#invite=') ? location.href : '';
+// Links carry their token after #, so it never reaches server logs.
+const LINK = /(invite|setup|recover)=([A-Za-z0-9_-]+)/;
+const isLink = (hash: string) => /^#(invite|setup|recover)=/.test(hash);
+let invite = isLink(location.hash) ? location.href : '';
 if (invite) history.replaceState(null, '', location.pathname);
 
 function render() {
@@ -44,9 +46,15 @@ $('#addForm').addEventListener('submit', (e) => {
   box.value = '';
 });
 
+const radius = $<HTMLSelectElement>('#radius');
+radius.append(...RADII.map((miles) => new Option(`Under ${miles} miles`, String(miles))));
+const saved = Number(localStorage.getItem('froogal-radius'));
+radius.value = String(RADII.includes(saved) ? saved : 5);
+
 $('#zipForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  void searchZip($<HTMLInputElement>('#zip').value.trim());
+  localStorage.setItem('froogal-radius', radius.value);
+  void searchZip($<HTMLInputElement>('#zip').value.trim(), Number(radius.value));
 });
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
@@ -58,14 +66,32 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
 }
 
 const linkBox = $<HTMLInputElement>('#inviteLink');
+
+/** Ask only for what this kind of link or code needs. */
+function askFor() {
+  const value = linkBox.value.trim();
+  const kind = value.match(LINK)?.[1] ?? (value.replace(/[^A-Za-z0-9]/g, '').length > 20 ? 'invite' : 'device');
+  $('#pinField').hidden = kind !== 'invite';
+  $('#nameField').hidden = kind !== 'setup';
+}
 linkBox.value = invite;
+linkBox.addEventListener('input', askFor);
+askFor();
+
 $('#joinForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const error = $('#joinError');
   error.textContent = '';
+  const value = linkBox.value.trim();
   try {
-    await api('/api/join', { token: inviteFrom(linkBox.value), name: $<HTMLInputElement>('#name').value });
+    await api('/api/join', {
+      token: value.match(LINK)?.[2] ?? value,
+      name: $<HTMLInputElement>('#name').value,
+      pin: $<HTMLInputElement>('#pin').value,
+    });
     linkBox.value = invite = '';
+    $<HTMLInputElement>('#pin').value = '';
+    askFor();
     await sync();
     render();
   } catch (err) {
@@ -75,8 +101,9 @@ $('#joinForm').addEventListener('submit', async (e) => {
 
 // An invite tapped while the app is already open only changes the #.
 addEventListener('hashchange', () => {
-  if (!location.hash.startsWith('#invite=')) return;
+  if (!isLink(location.hash)) return;
   linkBox.value = location.href;
+  askFor();
   history.replaceState(null, '', location.pathname);
 });
 
