@@ -1,0 +1,211 @@
+import { planLine, planList } from './pricing.ts';
+import { SOURCES, UNITS, type Item, type Line, type Offer, type State, type Store } from './types.ts';
+
+// Every change is an op. Phones queue ops while offline and the server applies
+// them in arrival order, so two people never overwrite each other's whole list.
+
+export type Action =
+  | { type: 'addLine'; listId: string; lineId: string; text: string; qty: number; date: string }
+  | { type: 'editLine'; listId: string; lineId: string; text: string; qty: number; date: string }
+  | { type: 'pickItem'; listId: string; lineId: string; itemId: string; date: string }
+  | { type: 'removeLine'; listId: string; lineId: string }
+  | { type: 'tick'; listId: string; lineId: string; done: boolean }
+  | { type: 'finalize'; listId: string; date: string }
+  | { type: 'resplit'; listId: string; date: string }
+  | { type: 'reopen'; listId: string }
+  | { type: 'finish'; listId: string }
+  | { type: 'newList'; listId: string; newId: string }
+  | { type: 'putItem'; item: Omit<Item, 'offers'> }
+  | { type: 'deleteItem'; itemId: string }
+  | { type: 'setOffer'; itemId: string; priceKey: string; offer: Offer | null }
+  | { type: 'setStores'; stores: Store[] }
+  | { type: 'setMaxStops'; value: number | null };
+
+export type Op = Action & { id: string };
+
+export const MAX_LINES = 300;
+export const MAX_ITEMS = 1000;
+export const MAX_STORES = 20;
+
+export interface Context {
+  by: string;
+  at: string;
+}
+
+function relock(state: State, line: Line, date: string) {
+  if (state.list.status === 'open' || line.done) return;
+  // Stay within the stops already chosen when the list was finalized.
+  const used = state.maxStops
+    ? [...new Set(state.list.lines.filter((l) => l !== line).flatMap((l) => l.plan?.priceKey ?? []))]
+    : [];
+  const allowed = state.maxStops && used.length >= state.maxStops ? used : undefined;
+  line.plan = planLine(line, state, date, allowed);
+}
+
+function lockUnticked(state: State, date: string) {
+  const open = state.list.lines.filter((l) => !l.done);
+  const plans = planList(open, state, date);
+  for (const line of open) line.plan = plans.get(line.id);
+}
+
+/** Apply an op in place. Ops that no longer make sense are ignored. */
+export function applyOp(state: State, op: Op, ctx: Context): void {
+  const list = state.list;
+  if ('listId' in op && op.listId !== list.id) return;
+  const find = (id: string) => list.lines.find((l) => l.id === id);
+
+  switch (op.type) {
+    case 'addLine': {
+      if (list.status === 'done' || find(op.lineId) || list.lines.length >= MAX_LINES) return;
+      const line: Line = { id: op.lineId, text: op.text, qty: op.qty, addedBy: ctx.by };
+      list.lines.push(line);
+      relock(state, line, op.date);
+      return;
+    }
+    case 'editLine': {
+      const line = find(op.lineId);
+      if (!line || line.done || list.status === 'done') return;
+      if (line.text !== op.text) delete line.itemId;
+      line.text = op.text;
+      line.qty = op.qty;
+      relock(state, line, op.date);
+      return;
+    }
+    case 'pickItem': {
+      const line = find(op.lineId);
+      if (!line || line.done || list.status === 'done') return;
+      line.itemId = op.itemId;
+      relock(state, line, op.date);
+      return;
+    }
+    case 'removeLine':
+      if (list.status !== 'done') list.lines = list.lines.filter((l) => l.id !== op.lineId);
+      return;
+    case 'tick': {
+      const line = find(op.lineId);
+      if (!line || (list.status !== 'final' && list.status !== 'shopping')) return;
+      if (op.done) line.done ??= { by: ctx.by, at: ctx.at };
+      else delete line.done;
+      list.status = list.lines.some((l) => l.done) ? 'shopping' : 'final';
+      return;
+    }
+    case 'finalize':
+      if (list.status !== 'open' || !list.lines.length) return;
+      lockUnticked(state, op.date);
+      list.status = list.lines.some((l) => l.done) ? 'shopping' : 'final';
+      list.finalizedOn = op.date;
+      return;
+    case 'resplit':
+      if (list.status === 'final' || list.status === 'shopping') lockUnticked(state, op.date);
+      return;
+    case 'reopen':
+      if (list.status === 'open') return;
+      list.status = 'open';
+      delete list.finalizedOn;
+      // Ticked lines keep the record of where they were bought.
+      for (const line of list.lines) if (!line.done) delete line.plan;
+      return;
+    case 'finish':
+      if (list.status === 'final' || list.status === 'shopping') list.status = 'done';
+      return;
+    case 'newList':
+      if (list.status === 'done') state.list = { id: op.newId, status: 'open', lines: [] };
+      return;
+    case 'putItem': {
+      const old = state.items.find((i) => i.id === op.item.id);
+      if (old) Object.assign(old, op.item);
+      else if (state.items.length < MAX_ITEMS) state.items.push({ ...op.item, offers: {} });
+      return;
+    }
+    case 'deleteItem':
+      state.items = state.items.filter((i) => i.id !== op.itemId);
+      return;
+    case 'setOffer': {
+      const item = state.items.find((i) => i.id === op.itemId);
+      if (!item) return;
+      if (!op.offer) delete item.offers[op.priceKey];
+      else item.offers[op.priceKey] = op.offer;
+      return;
+    }
+    case 'setStores':
+      state.stores = op.stores;
+      return;
+    case 'setMaxStops':
+      state.maxStops = op.value;
+      return;
+  }
+}
+
+// ---- validation: the server is public, so nothing unchecked reaches state ----
+
+type Check = (v: unknown) => boolean;
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (max: number, min = 0): Check => (v) =>
+  typeof v === 'string' && v.length >= min && v.length <= max;
+const id: Check = (v) =>
+  typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) && !(v in Object.prototype);
+const int = (min: number, max: number): Check => (v) =>
+  Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+const num: Check = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100000;
+const bool: Check = (v) => typeof v === 'boolean';
+const date: Check = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const oneOf = (values: readonly string[]): Check => (v) => values.includes(v as string);
+const optional = (c: Check): Check => (v) => v === undefined || c(v);
+const nullable = (c: Check): Check => (v) => v === null || c(v);
+
+/** Exact shape: every listed key passes and there are no others. */
+const shape = (spec: Record<string, Check>): Check => (v) =>
+  isObj(v) &&
+  Object.keys(v).every((k) => Object.hasOwn(spec, k)) &&
+  Object.entries(spec).every(([k, c]) => c(v[k]));
+
+const offer = shape({
+  price: optional(num),
+  size: optional(num),
+  unit: optional(oneOf(UNITS)),
+  sale: optional(num),
+  saleEnd: optional(date),
+  clipRequired: optional(bool),
+  clipped: optional(bool),
+  source: oneOf(SOURCES),
+  seen: date,
+});
+const item = shape({
+  id,
+  brand: str(80),
+  product: str(80, 1),
+  variant: str(80),
+  aliases: str(300),
+  perishable: bool,
+  genericOk: bool,
+});
+const store = shape({ id, name: str(80, 1), chain: str(80), address: str(200), priceKey: id });
+const stores: Check = (v) => Array.isArray(v) && v.length <= MAX_STORES && v.every(store);
+
+const line = { listId: id, lineId: id };
+const text = { text: str(120, 1), qty: int(1, 99), date };
+
+const ACTIONS: Record<Action['type'], Record<string, Check>> = {
+  addLine: { ...line, ...text },
+  editLine: { ...line, ...text },
+  pickItem: { ...line, itemId: id, date },
+  removeLine: line,
+  tick: { ...line, done: bool },
+  finalize: { listId: id, date },
+  resplit: { listId: id, date },
+  reopen: { listId: id },
+  finish: { listId: id },
+  newList: { listId: id, newId: id },
+  putItem: { item },
+  deleteItem: { itemId: id },
+  setOffer: { itemId: id, priceKey: id, offer: nullable(offer) },
+  setStores: { stores },
+  setMaxStops: { value: nullable(int(1, MAX_STORES)) },
+};
+
+export function isOp(v: unknown): v is Op {
+  if (!isObj(v) || typeof v.type !== 'string' || !Object.hasOwn(ACTIONS, v.type)) return false;
+  return shape({ id, type: () => true, ...ACTIONS[v.type as Action['type']] })(v);
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+private/
+*.env
+!*.env.example
+*.log
+.claude/

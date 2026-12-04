@@ -1,0 +1,16 @@
+{
+  "stores": [
+    { "id": "warehouse", "name": "Sample Warehouse", "chain": "Costco", "address": "", "priceKey": "costco" },
+    { "id": "market", "name": "Sample Market", "chain": "Market", "address": "1 Main St", "priceKey": "market" }
+  ],
+  "items": [
+    {
+      "id": "sample-mayo", "brand": "Acme", "product": "mayonnaise", "variant": "Real", "aliases": "mayo",
+      "perishable": false, "genericOk": true,
+      "offers": {
+        "costco": { "price": 9.5, "size": 64, "unit": "oz", "source": "shelf", "seen": "2026-01-10" },
+        "market": { "price": 8.5, "size": 48, "unit": "oz", "source": "website", "seen": "2026-01-10" }
+      }
+    }
+  ]
+}

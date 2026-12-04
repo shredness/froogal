@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Froogal</title>
+  <meta name="theme-color" content="#00a862">
+  <meta name="robots" content="noindex">
+  <meta name="apple-mobile-web-app-title" content="Froogal">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+</head>
+<body>
+  <main id="join" hidden>
+    <h1>Froogal</h1>
+    <p>Join your family's grocery list.</p>
+    <form id="joinForm">
+      <label class="field"><span>Your name</span><input id="name" required maxlength="40" autocomplete="given-name"></label>
+      <label class="field"><span>Invite link</span><input id="inviteLink" required autocomplete="off" autocapitalize="off"></label>
+      <p class="hint">On iPhone, add Froogal to your Home Screen first, then paste the link here.</p>
+      <button class="pri">Join</button>
+      <p id="joinError" class="error" role="alert"></p>
+    </form>
+  </main>
+  <div id="app" hidden>
+    <header><h1>Froogal</h1><span id="sync" role="status"></span></header>
+    <main>
+      <form id="addForm">
+        <label class="field"><span>Add items, one per line. A number in front is how many packs.</span>
+          <textarea id="addBox" rows="2" placeholder="mayo&#10;2 fage"></textarea></label>
+        <button class="pri">Add to list</button>
+      </form>
+      <form id="zipForm" hidden>
+        <label class="field"><span>Find stores by zip code</span>
+          <input id="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required autocomplete="postal-code"></label>
+        <button class="pri">Find stores</button>
+        <p class="hint">Your zip code is sent to OpenStreetMap to find nearby stores.</p>
+      </form>
+      <div id="view"></div>
+    </main>
+    <nav>
+      <button type="button" data-tab="list">List</button>
+      <button type="button" data-tab="prices">Prices</button>
+      <button type="button" data-tab="stores">Stores</button>
+      <button type="button" data-tab="family">Family</button>
+    </nav>
+  </div>
+  <dialog></dialog>
+  <script type="module" src="/src/client/main.ts"></script>
+</body>
+</html>

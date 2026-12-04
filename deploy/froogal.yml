@@ -1,0 +1,32 @@
+# Example stack. Values come from froogal.env.
+services:
+  froogal:
+    image: ghcr.io/${GHCR_OWNER}/froogal:latest
+    container_name: froogal
+    user: "${PUID}:${PGID}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    pids_limit: 128
+    environment:
+      TZ: ${TZ}
+      PUBLIC_URL: ${PUBLIC_URL}
+    volumes:
+      # Everything the app keeps lives here. Must be writable by PUID:PGID.
+      - ${DATA_DIR}:/data
+    # No published ports: the reverse proxy is the only way in.
+    networks:
+      froogal:
+        aliases: [froogal]
+    restart: unless-stopped
+
+networks:
+  # Create once: docker network create --internal froogal
+  # Join only this container and the reverse proxy to it.
+  froogal:
+    external: true
+    name: froogal
