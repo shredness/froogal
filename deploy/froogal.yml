@@ -15,18 +15,12 @@ services:
     environment:
       TZ: ${TZ}
       PUBLIC_URL: ${PUBLIC_URL}
+      # The reverse proxy reaches the app through this file, not the network.
+      SOCKET_PATH: /data/run/froogal.sock
     volumes:
       # Everything the app keeps lives here. Must be writable by PUID:PGID.
       - ${DATA_DIR}:/data
-    # No published ports: the reverse proxy is the only way in.
-    networks:
-      froogal:
-        aliases: [froogal]
+    # No network at all: nothing in, nothing out.
+    # Give the reverse proxy only the socket folder, ${DATA_DIR}/run.
+    network_mode: none
     restart: unless-stopped
-
-networks:
-  # Create once: docker network create --internal froogal
-  # Join only this container and the reverse proxy to it.
-  froogal:
-    external: true
-    name: froogal
