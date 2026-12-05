@@ -1,7 +1,7 @@
 import type { Item } from './types.ts';
 
-// Matching never drops a word the shopper typed. That is what keeps
-// "peanut butter" from becoming butter, and a named brand from becoming another.
+// Matching never drops a word the shopper typed, apart from a pack size. That is
+// what keeps "peanut butter" from becoming butter, and a named brand from becoming another.
 
 const FILLER = new Set(['a', 'an', 'the', 'of', 'some', 'and']);
 
@@ -10,6 +10,33 @@ function stem(w: string): string {
   if (w.length > 4 && /(ches|shes|xes|oes)$/.test(w)) return w.slice(0, -2);
   if (w.length > 2 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
   return w;
+}
+
+// A size typed after the name ("32oz", "1 gal", "1.5 lbs") says which pack,
+// not which product, so it is not part of the match.
+const SIZE_UNIT =
+  'fl\\.?\\s*oz|fluid\\s+ounces?|oz|ounces?|lbs?|pounds?|kg|kilos?|kilograms?|g|grams?|' +
+  'qts?|quarts?|gal|gallons?|ml|l|liters?|litres?|ct|count|pk|packs?|dozen|doz';
+export const SIZE = new RegExp(
+  `(?<![\\w.])(?:(?:\\d+(?:\\.\\d+)?|\\.\\d+)\\s*(?:${SIZE_UNIT})|(?:a|half)\\s+(?:dozen|gal|gallons?))(?![\\w%])\\.?`,
+  'gi',
+);
+
+/** The text without size hints. */
+export const withoutSizes = (text: string): string => text.replace(SIZE, ' ');
+
+/**
+ * "2 fage" is two packs of fage. "1 gal milk" is one gallon, not one "gal milk":
+ * a size stays in the text, where matching skips it.
+ */
+export function parseLine(raw: string): { qty: number; text: string } {
+  const text = raw.trim();
+  const m = text.match(/^(\d{1,2})(?:\s*x\s+|\s+)(.+)$/i);
+  const count = m && withoutSizes(text).trimStart().startsWith(m[1]!);
+  return {
+    qty: count ? Math.max(1, Number(m[1])) : 1,
+    text: (count ? m[2]! : text).slice(0, 120),
+  };
 }
 
 export function words(text: string): string[] {
@@ -33,7 +60,7 @@ export type Match =
 const within = (part: string[], whole: Set<string>) => part.length > 0 && part.every((w) => whole.has(w));
 
 export function matchItems(text: string, items: Item[]): Match {
-  const query = words(text);
+  const query = words(withoutSizes(text));
   if (!query.length) return { kind: 'none' };
   const asked = new Set(query);
 

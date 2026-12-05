@@ -77,6 +77,23 @@ const comparable = (c: Candidate[]) =>
   c.every((x) => x.unitPrice !== undefined && x.baseUnit === c[0]!.baseUnit);
 
 /**
+ * What each candidate costs for this line. Normally that is unit price times the
+ * amount wanted, so the cheapest unit price wins. With a bulk ratio set, a
+ * perishable pack more than that many times the smallest pack on offer costs
+ * its whole sticker price: you pay for it all even if half goes off.
+ */
+function costing(line: LineLike, pool: Candidate[], state: State) {
+  const smallest = Math.min(...pool.map((c) => c.baseQty!));
+  const need = smallest * line.qty;
+  const ratio = state.bulkRatio;
+  const big = (c: Candidate) => !!ratio && c.item.perishable && c.baseQty! > ratio * smallest;
+  const cost = (c: Candidate) => (big(c) ? Math.ceil(need / c.baseQty! - 1e-9) * c.price : c.unitPrice! * need);
+  return { cost, wholePack: pool.some(big) };
+}
+
+const cheapest = <T>(xs: T[], by: (x: T) => number) => xs.reduce((a, b) => (by(b) < by(a) ? b : a));
+
+/**
  * Plan one line. `allowed` limits where it may be bought; savings are still
  * measured against every price group the family shops.
  */
@@ -128,22 +145,54 @@ export function planLine(line: LineLike, state: State, date: string, allowed?: s
     };
   }
 
-  const best = usable.reduce((a, b) => (b.unitPrice! < a.unitPrice! ? b : a));
-  const others = all.filter(
-    (c) => c.key !== best.key && c.unitPrice !== undefined && c.baseUnit === best.baseUnit,
-  );
+  const pool = all.filter((c) => c.unitPrice !== undefined && c.baseUnit === usable[0]!.baseUnit);
+  const { cost, wholePack } = costing(line, pool, state);
+  const best = cheapest(usable, cost);
+  const others = pool.filter((c) => c.key !== best.key);
   if (!others.length) return { save: 0, status: 'only', ...describe(best) };
 
-  const next = others.reduce((a, b) => (b.unitPrice! < a.unitPrice! ? b : a));
+  const next = cheapest(others, cost);
   const estimate = others.find((c) => c.offer.source === 'website' && isCostco(state.stores, c.key));
   return {
     status: 'ok',
     ...describe(best),
     otherKey: next.key,
     otherUnitPrice: next.unitPrice,
-    save: Math.max(0, (next.unitPrice! - best.unitPrice!) * best.baseQty! * line.qty),
+    save: wholePack
+      ? Math.max(0, cost(next) - cost(best))
+      : Math.max(0, (next.unitPrice! - best.unitPrice!) * best.baseQty! * line.qty),
     checkShelf: estimate?.key,
+    wholePack: wholePack || undefined,
   };
+}
+
+/**
+ * What the line would cost in each price group that can supply it. Lines that
+ * cannot be compared by unit price cost 0 wherever they are sold, so they only
+ * count towards keeping a store they need.
+ */
+function costsByKey(line: LineLike, state: State, date: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const match = resolve(line, state.items);
+  if (match.kind !== 'match') return out;
+  const all = candidates(match.items, priceKeys(state.stores), date);
+  if (!all.length) return out;
+  if (!comparable(all)) {
+    for (const c of all) out.set(c.key, 0);
+    return out;
+  }
+  const { cost } = costing(line, all, state);
+  for (const c of all) out.set(c.key, Math.min(out.get(c.key) ?? Infinity, cost(c)));
+  return out;
+}
+
+function bestIn(costs: Map<string, number>, keys: string[]): { key: string; cost: number } | undefined {
+  let best: { key: string; cost: number } | undefined;
+  for (const key of keys) {
+    const cost = costs.get(key);
+    if (cost !== undefined && (!best || cost < best.cost)) best = { key, cost };
+  }
+  return best;
 }
 
 function subsets<T>(all: T[], size: number): T[][] {
@@ -151,30 +200,62 @@ function subsets<T>(all: T[], size: number): T[][] {
   return all.flatMap((x, i) => subsets(all.slice(i + 1), size - 1).map((rest) => [x, ...rest]));
 }
 
-/** The price groups to visit when stops are limited, or undefined for no limit. */
+/**
+ * Drop stops that save less than `min` over buying their lines at the
+ * next-cheapest remaining stop, the weakest first. A stop that is the only
+ * source of some line is kept.
+ */
+function dropSmallStops(keys: string[], lines: Map<string, number>[], min: number): string[] {
+  let kept = keys;
+  while (kept.length > 1) {
+    let weakest: { key: string; loss: number } | undefined;
+    for (const key of kept) {
+      const rest = kept.filter((k) => k !== key);
+      let loss = 0;
+      for (const costs of lines) {
+        const here = bestIn(costs, kept);
+        if (here?.key !== key) continue;
+        const alt = bestIn(costs, rest);
+        loss = alt ? loss + alt.cost - here.cost : Infinity;
+        if (loss === Infinity) break;
+      }
+      if (!weakest || loss < weakest.loss) weakest = { key, loss };
+    }
+    if (!weakest || weakest.loss >= min) break;
+    kept = kept.filter((k) => k !== weakest.key);
+  }
+  return kept;
+}
+
+/** The price groups to visit, or undefined to buy everything at its cheapest. */
 export function chooseStops(lines: LineLike[], state: State, date: string): string[] | undefined {
   const keys = priceKeys(state.stores);
-  const max = state.maxStops;
-  if (!max || max >= keys.length) return undefined;
+  const costs = lines.map((l) => costsByKey(l, state, date));
+  const cheapestAnywhere = costs.map((c) => bestIn(c, keys)?.cost ?? 0);
 
-  let best: { keys: string[]; covered: number; extra: number } | undefined;
-  for (const set of subsets(keys, max)) {
-    let covered = 0;
-    let extra = 0; // money lost against buying each line at its cheapest
-    for (const line of lines) {
-      const free = planLine(line, state, date);
-      const limited = planLine(line, state, date, set);
-      if (!limited.priceKey) continue;
-      covered++;
-      if (free.unitPrice && limited.unitPrice && free.price) {
-        extra += (limited.unitPrice / free.unitPrice - 1) * free.price * line.qty;
+  let chosen = keys;
+  const max = state.maxStops;
+  if (max && max < keys.length) {
+    let best: { keys: string[]; covered: number; extra: number } | undefined;
+    for (const set of subsets(keys, max)) {
+      let covered = 0;
+      let extra = 0; // money lost against buying each line at its cheapest
+      costs.forEach((c, i) => {
+        const here = bestIn(c, set);
+        if (!here) return;
+        covered++;
+        extra += here.cost - cheapestAnywhere[i]!;
+      });
+      if (!best || covered > best.covered || (covered === best.covered && extra < best.extra)) {
+        best = { keys: set, covered, extra };
       }
     }
-    if (!best || covered > best.covered || (covered === best.covered && extra < best.extra)) {
-      best = { keys: set, covered, extra };
-    }
+    chosen = best!.keys;
   }
-  return best?.keys;
+
+  const min = state.minStopSavings;
+  if (min && min > 0) chosen = dropSmallStops(chosen, costs, min);
+  return chosen.length < keys.length ? chosen : undefined;
 }
 
 export function planList(lines: Line[], state: State, date: string): Map<string, Plan> {

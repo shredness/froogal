@@ -71,6 +71,8 @@ export interface Plan {
   perishable: boolean;
   /** Price group whose website price may be higher than the shelf. */
   checkShelf?: string;
+  /** A perishable pack was judged by what it costs whole, not by unit price. */
+  wholePack?: boolean;
 }
 
 export interface Line {
@@ -98,6 +100,13 @@ export interface State {
   items: Item[];
   list: ShoppingList;
   maxStops: number | null;
+  /** A stop that saves less than this (dollars) is folded into the others. */
+  minStopSavings?: number | null;
+  /**
+   * A perishable pack more than this many times the smallest pack on offer is
+   * judged by its whole price, since what is not used is wasted.
+   */
+  bulkRatio?: number | null;
 }
 
 export const emptyState = (listId = 'list-1'): State => ({
@@ -105,4 +114,6 @@ export const emptyState = (listId = 'list-1'): State => ({
   items: [],
   list: { id: listId, status: 'open', lines: [] },
   maxStops: null,
+  minStopSavings: null,
+  bulkRatio: null,
 });

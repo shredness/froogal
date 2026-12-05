@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { matchItems } from '../src/shared/matching.ts';
+import { matchItems, parseLine } from '../src/shared/matching.ts';
 import { applyOp, isOp, type Action } from '../src/shared/ops.ts';
-import { chooseStops, planLine, priceOn, totals } from '../src/shared/pricing.ts';
+import { chooseStops, planLine, planList, priceOn, totals } from '../src/shared/pricing.ts';
 import { emptyState, type Item, type Offer, type State } from '../src/shared/types.ts';
 
 const DAY = '2026-12-05';
@@ -113,6 +113,110 @@ describe('prices', () => {
   });
 });
 
+describe('size hints', () => {
+  const ids = (text: string) => {
+    const m = matchItems(text, state().items);
+    return m.kind === 'match' ? m.items.map((i) => i.id).sort() : m.kind;
+  };
+
+  it.each(['mayo 32oz', 'mayo 32 oz', 'mayo 1.5 lbs', "acme's mayo 2 gal", 'mayo 16 fl oz', 'mayo 1l', 'peanut butter 16 oz.'])(
+    'ignores the size in %s',
+    (text) => expect(ids(text)).not.toBe('none'),
+  );
+  it('still refuses unknown words next to a size', () => {
+    expect(ids('salted butter 1 lb')).toBe('none');
+  });
+  it('matches nothing from a size alone', () => expect(ids('32oz')).toBe('none'));
+  it('keeps a leading count apart from a leading size', () => {
+    expect(parseLine('2 fage')).toEqual({ qty: 2, text: 'fage' });
+    expect(parseLine('3x mayo 32oz')).toEqual({ qty: 3, text: 'mayo 32oz' });
+    expect(parseLine('1 gal milk')).toEqual({ qty: 1, text: '1 gal milk' });
+    expect(parseLine('2 1 gal milk')).toEqual({ qty: 2, text: '1 gal milk' });
+    expect(parseLine('12 oz coffee')).toEqual({ qty: 1, text: '12 oz coffee' });
+    expect(parseLine('milk 1%')).toEqual({ qty: 1, text: 'milk 1%' });
+  });
+});
+
+describe('fewer stops for small savings', () => {
+  // Market is cheapest for everything but chickpeas, where Corner saves 5¢.
+  function shops(): State {
+    const s = state();
+    s.items = [
+      item('mayo', "Acme's", 'mayonnaise', { market: offer(5, 48, 'oz'), corner: offer(6, 48, 'oz') }, { aliases: 'mayo' }),
+      item('pb', 'Nutty', 'peanut butter', { market: offer(4, 16, 'oz'), corner: offer(5, 16, 'oz') }),
+      item('chick', "Evan's", 'chickpeas', { market: offer(3, 15, 'oz'), corner: offer(2.95, 15, 'oz') }),
+      item('tea', 'Leafy', 'tea', { corner: offer(4, 20, 'ct') }),
+    ];
+    s.stores = s.stores.filter((x) => x.priceKey !== 'costco');
+    return s;
+  }
+  const lines = (...texts: string[]) => texts.map((text) => ({ text, qty: 1 }));
+
+  it('splits for any saving when no minimum is set', () => {
+    const plans = planList(lines('mayo', 'peanut butter', 'chickpeas').map((l, i) => ({ ...l, id: `l${i}`, addedBy: 'x' })), shops(), DAY);
+    expect(plans.get('l2')!.priceKey).toBe('corner');
+  });
+  it('folds a stop saving under the minimum into the next-cheapest', () => {
+    const s = { ...shops(), minStopSavings: 5 };
+    expect(chooseStops(lines('mayo', 'peanut butter', 'chickpeas'), s, DAY)).toEqual(['market']);
+    const plans = planList(lines('mayo', 'chickpeas').map((l, i) => ({ ...l, id: `l${i}`, addedBy: 'x' })), s, DAY);
+    expect(plans.get('l1')).toMatchObject({ priceKey: 'market', otherKey: 'corner' });
+  });
+  it('keeps a stop that saves enough', () => {
+    const s = { ...shops(), minStopSavings: 4 };
+    expect(chooseStops([{ text: 'mayo', qty: 5 }, { text: 'chickpeas', qty: 99 }], s, DAY)).toBeUndefined();
+  });
+  it('folds even the usual store when the other must be visited anyway', () => {
+    const s = { ...shops(), minStopSavings: 5 };
+    expect(chooseStops(lines('mayo', 'chickpeas', 'tea'), s, DAY)).toEqual(['corner']);
+  });
+  it('keeps every stop that is the only place to buy something', () => {
+    const s = { ...shops(), minStopSavings: 5 };
+    s.items.push(item('soap', 'Suds', 'soap', { market: offer(3, 10, 'oz') }));
+    expect(chooseStops(lines('soap', 'chickpeas', 'tea'), s, DAY)).toBeUndefined();
+  });
+  it('does not open a new stop for a small saving on a late line', () => {
+    const s = { ...shops(), minStopSavings: 5 };
+    const listId = s.list.id;
+    applyOp(s, { id: 'a', type: 'addLine', listId, lineId: 'a', text: 'mayo', qty: 1, date: DAY }, { by: 'x', at: DAY });
+    applyOp(s, { id: 'f', type: 'finalize', listId, date: DAY }, { by: 'x', at: DAY });
+    applyOp(s, { id: 'b', type: 'addLine', listId, lineId: 'b', text: 'chickpeas', qty: 1, date: DAY }, { by: 'x', at: DAY });
+    expect(s.list.lines[1]!.plan!.priceKey).toBe('market');
+  });
+});
+
+describe('big perishable packs', () => {
+  // A 4 lb perishable pack is cheaper per pound but costs more to buy.
+  function dairy(ratio: number | null): State {
+    const s = state();
+    s.bulkRatio = ratio;
+    s.items = [
+      item('cheese', 'Dairy', 'cheese', { costco: offer(12, 64, 'oz'), market: offer(5, 16, 'oz') }, { perishable: true }),
+      item('rice', 'Grain', 'rice', { costco: offer(12, 64, 'oz'), market: offer(5, 16, 'oz') }),
+    ];
+    return s;
+  }
+  const plan = (text: string, s: State, qty = 1) => planLine({ text, qty }, s, DAY);
+
+  it('goes by unit price when no ratio is set', () => {
+    expect(plan('cheese', dairy(null))).toMatchObject({ priceKey: 'costco', wholePack: undefined });
+  });
+  it('charges a much bigger perishable pack its full price', () => {
+    const p = plan('cheese', dairy(2));
+    expect(p).toMatchObject({ priceKey: 'market', otherKey: 'costco', wholePack: true });
+    expect(p.save).toBeCloseTo(12 - 5);
+  });
+  it('lets the bulk pack win once enough is wanted', () => {
+    expect(plan('cheese', dairy(2), 3).priceKey).toBe('costco');
+  });
+  it('leaves pantry items on unit price', () => {
+    expect(plan('rice', dairy(2)).priceKey).toBe('costco');
+  });
+  it('lets a pack within the ratio compete on unit price', () => {
+    expect(plan('cheese', dairy(4)).priceKey).toBe('costco');
+  });
+});
+
 describe('family list', () => {
   const listId = 'list-1';
   let n = 0;
@@ -173,6 +277,10 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
 describe('op validation', () => {
   const ok = { id: 'x', type: 'addLine', listId: 'l', lineId: 'a', text: 'milk', qty: 1, date: DAY };
   it('accepts a well-formed op', () => expect(isOp(ok)).toBe(true));
+  it('accepts the planning settings', () => {
+    expect(isOp({ id: 'x', type: 'setMinStopSavings', value: 5 })).toBe(true);
+    expect(isOp({ id: 'x', type: 'setBulkRatio', value: null })).toBe(true);
+  });
   it.each([
     ['unknown type', { ...ok, type: 'dropTables' }],
     ['inherited type', { ...ok, type: 'toString' }],
@@ -180,5 +288,7 @@ describe('op validation', () => {
     ['huge text', { ...ok, text: 'x'.repeat(500) }],
     ['bad quantity', { ...ok, qty: -1 }],
     ['prototype key', { id: 'x', type: 'setOffer', itemId: 'a', priceKey: '__proto__', offer: null }],
+    ['negative minimum saving', { id: 'x', type: 'setMinStopSavings', value: -1 }],
+    ['bulk ratio of one', { id: 'x', type: 'setBulkRatio', value: 1 }],
   ])('rejects %s', (_, op) => expect(isOp(op)).toBe(false));
 });

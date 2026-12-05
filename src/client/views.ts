@@ -1,4 +1,4 @@
-import { itemLabel } from '../shared/matching.ts';
+import { itemLabel, parseLine } from '../shared/matching.ts';
 import { keyLabel, planList, priceKeys, priceOn, totals } from '../shared/pricing.ts';
 import { isOp, type Action } from '../shared/ops.ts';
 import type { Line, Plan, State, Store } from '../shared/types.ts';
@@ -24,6 +24,7 @@ function detail(state: State, plan: Plan): (Node | string)[] {
     if (plan.save > 0.005) out.push(' · ', h('em', {}, `saves ${money(plan.save)}`));
   }
   if (plan.checkShelf) out.push(' ', tag(`check ${keyLabel(state.stores, plan.checkShelf)} shelf`, true));
+  if (plan.wholePack) out.push(' ', tag('big perishable packs judged by full price'));
   return out;
 }
 
@@ -107,15 +108,6 @@ export function listView(): Node[] {
     ));
   }
   return out;
-}
-
-/** "2 fage" is two packs of fage. */
-export function parseLine(raw: string): { qty: number; text: string } {
-  const m = raw.trim().match(/^(\d{1,2})(?:\s*x\s+|\s+)(.+)$/i);
-  return {
-    qty: m ? Math.max(1, Number(m[1])) : 1,
-    text: (m ? m[2]! : raw.trim()).slice(0, 120),
-  };
 }
 
 export function addLines(textBlock: string) {
@@ -278,6 +270,24 @@ export function storesView(): Node[] {
     ...[1, 2, 3, 4].filter((n) => n < keys.length || n === state.maxStops).map((n) => h('option', { value: n }, String(n))),
   );
 
+  const minSave = h('select', {
+    value: state.minStopSavings ?? '',
+    onchange: () => dispatch({ type: 'setMinStopSavings', value: minSave.value ? Number(minSave.value) : null }),
+  },
+    h('option', { value: '' }, 'Any saving'),
+    ...[...new Set([2, 5, 10, 20, state.minStopSavings ?? 5])].sort((a, b) => a - b)
+      .map((n) => h('option', { value: n }, `Only if it saves ${money(n)}`)),
+  );
+
+  const bulk = h('select', {
+    value: state.bulkRatio ?? '',
+    onchange: () => dispatch({ type: 'setBulkRatio', value: bulk.value ? Number(bulk.value) : null }),
+  },
+    h('option', { value: '' }, 'Always by unit price'),
+    ...[...new Set([2, 3, 4, state.bulkRatio ?? 2])].sort((a, b) => a - b)
+      .map((n) => h('option', { value: n }, `Full price if over ${n}× the smallest pack`)),
+  );
+
   return [
     lookup ? h('p', { class: 'empty', role: 'status' }, lookup) : null,
     results.length ? h('h2', {}, 'Nearby') : null,
@@ -287,6 +297,8 @@ export function storesView(): Node[] {
     mine.length ? h('ul', { class: 'cards' }, ...mine) : h('p', { class: 'empty' }, 'None yet.'),
     h('div', { class: 'row' }, button('Add a store by hand', manualStore)),
     keys.length > 1 ? field('Most stops per trip', max) : null,
+    keys.length > 1 ? field('Add a stop', minSave) : null,
+    keys.length > 1 ? field('Big perishable packs', bulk) : null,
   ].filter((n) => n !== null);
 }
 
