@@ -19,7 +19,9 @@ export type Action =
   | { type: 'deleteItem'; itemId: string }
   | { type: 'setOffer'; itemId: string; priceKey: string; offer: Offer | null }
   | { type: 'setStores'; stores: Store[] }
-  | { type: 'setMaxStops'; value: number | null };
+  | { type: 'setMaxStops'; value: number | null }
+  | { type: 'setMinStopSavings'; value: number | null }
+  | { type: 'setBulkRatio'; value: number | null };
 
 export type Op = Action & { id: string };
 
@@ -35,11 +37,27 @@ export interface Context {
 function relock(state: State, line: Line, date: string) {
   if (state.list.status === 'open' || line.done) return;
   // Stay within the stops already chosen when the list was finalized.
-  const used = state.maxStops
+  const limited = state.maxStops || state.minStopSavings;
+  const used = limited
     ? [...new Set(state.list.lines.filter((l) => l !== line).flatMap((l) => l.plan?.priceKey ?? []))]
     : [];
-  const allowed = state.maxStops && used.length >= state.maxStops ? used : undefined;
-  line.plan = planLine(line, state, date, allowed);
+  if (state.maxStops && used.length >= state.maxStops) {
+    line.plan = planLine(line, state, date, used);
+    return;
+  }
+  // A late line does not open a new stop for a small saving.
+  const free = planLine(line, state, date);
+  if (state.minStopSavings && used.length && free.priceKey && !used.includes(free.priceKey)) {
+    const stay = planLine(line, state, date, used);
+    const extra = stay.unitPrice && free.unitPrice && free.price
+      ? (stay.unitPrice / free.unitPrice - 1) * free.price * line.qty
+      : Infinity;
+    if (stay.priceKey && extra < state.minStopSavings) {
+      line.plan = stay;
+      return;
+    }
+  }
+  line.plan = free;
 }
 
 function lockUnticked(state: State, date: string) {
@@ -133,6 +151,12 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
     case 'setMaxStops':
       state.maxStops = op.value;
       return;
+    case 'setMinStopSavings':
+      state.minStopSavings = op.value;
+      return;
+    case 'setBulkRatio':
+      state.bulkRatio = op.value;
+      return;
   }
 }
 
@@ -203,6 +227,8 @@ const ACTIONS: Record<Action['type'], Record<string, Check>> = {
   setOffer: { itemId: id, priceKey: id, offer: nullable(offer) },
   setStores: { stores },
   setMaxStops: { value: nullable(int(1, MAX_STORES)) },
+  setMinStopSavings: { value: nullable(num) },
+  setBulkRatio: { value: nullable(int(2, 20)) },
 };
 
 export function isOp(v: unknown): v is Op {

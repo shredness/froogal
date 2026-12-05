@@ -9,6 +9,9 @@ Family grocery list that splits items between local stores by unit price.
 - Stores are compared by unit price. If sizes cannot be compared, no winner is chosen.
 - Sale prices count through their end date. Digital coupons count only once marked clipped.
 - Savings are the winning pack quantity priced against the next-cheapest store.
+- A size typed on a line ("yogurt 32oz", "1 gal milk") is ignored when matching, so it never sends the line to "Needs a look".
+- Optional, on the **Stores** tab: a stop that saves less than a set amount is dropped, and its items go to the next-cheapest stop you are visiting anyway. A store that is the only place to buy something is always kept.
+- Optional, on the **Stores** tab: a perishable pack much bigger than the smallest pack on offer is judged by its full price, so a warehouse pack you will not finish does not beat a normal size.
 
 ## Develop
 
