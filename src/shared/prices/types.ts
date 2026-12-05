@@ -1,4 +1,4 @@
-import type { Item, Offer, Unit } from '../../src/shared/types.ts';
+import type { Item, Offer, Unit } from '../types.ts';
 
 /** Where one price list (a Froogal price key) shops, as the sources file gives it. */
 export interface StoreSource {
@@ -50,6 +50,8 @@ export interface Context {
   /** Called between requests, to keep to each source's rate limit. */
   pause: () => Promise<void>;
   log: (message: string) => void;
+  /** Extra request headers, such as a user agent. A browser sends its own. */
+  headers?: Record<string, string>;
   /** Secrets the adapter asked for, by name. */
   secrets: Record<string, string>;
 }

@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { applyOp, isOp } from '../src/shared/ops.ts';
 import { emptyState, type Item, type Offer } from '../src/shared/types.ts';
-import { ean, normalize, openPrices, pick } from '../tools/prices/openprices.ts';
-import { decide, parseSources, run, type Book } from '../tools/prices/run.ts';
+import { ean, normalize, openPrices, pick } from '../src/shared/prices/openprices.ts';
+import { decide, parseSources, run, type Book } from '../src/shared/prices/run.ts';
 import { readSecret, Redactor } from '../tools/prices/secrets.ts';
-import type { Adapter, Context, Sources, Want } from '../tools/prices/types.ts';
+import type { Adapter, Context, Sources, Want } from '../src/shared/prices/types.ts';
+import { sourcesFromState } from '../src/shared/prices/fromState.ts';
 
 // All stores, barcodes and prices here are made up.
 const TODAY = '2026-12-05';
@@ -192,5 +193,68 @@ describe('sign-in secrets', () => {
     const r = new Redactor();
     r.add('p@ss word"1');
     expect(r.scrub('login p@ss word"1 / p%40ss%20word%221 / {"pw":"p@ss word\\"1"}')).toBe('login *** / *** / {"pw":"***"}');
+  });
+});
+
+describe('Looking up from the app', () => {
+  const store = (id: string, chain: string, priceKey: string, at?: [number, number]) =>
+    ({ id, name: `${chain} ${id}`, chain, address: '', priceKey, ...(at ? { lat: at[0], lon: at[1] } : {}) });
+
+  it('looks for each price list under its chain name, near the stores found by search', () => {
+    const state = emptyState();
+    state.stores = [store('a', 'Costco', 'costco', [41.0, -73.0]), store('b', 'Costco', 'costco', [41.2, -73.0]), store('c', 'Stop & Shop', 'stop-shop')];
+    state.items = [{ ...item('mayo'), barcode: '012345678905' }, item('plain')];
+    const s = sourcesFromState(state);
+    expect(s.stores['stop-shop']).toEqual({ name: 'Stop & Shop', near: undefined });
+    expect(s.stores.costco!.name).toBe('Costco');
+    expect(s.stores.costco!.near).toMatchObject({ lat: 41.1, lon: -73 });
+    expect(s.stores.costco!.near!.km).toBeGreaterThanOrEqual(36);
+    expect(s.items).toEqual({ mayo: { barcode: '012345678905' } });
+  });
+
+  it('uses the barcode saved on the item when the sources file has none', async () => {
+    const asked: string[] = [];
+    const fetcher = ((url: string) => {
+      asked.push(new URL(url).searchParams.get('product_code')!);
+      return Promise.resolve(new Response(JSON.stringify({ items: [price()] })));
+    }) as typeof fetch;
+    const book: Book = { items: [{ ...item('mayo'), barcode: '012345678905' }] };
+    const { book: out } = await run(book, sources({ items: {} }), [openPrices], ctx(fetcher), TODAY);
+    expect(asked).toContain('0012345678905');
+    expect(out.items[0]!.offers['stop-shop']).toMatchObject({ price: 4.99, source: 'lookup' });
+  });
+
+  it('accepts a barcode and a store location, and nothing odd in them', () => {
+    const put = (barcode: unknown) => isOp({ id: 'o', type: 'putItem', item: { ...item('x', undefined), offers: undefined, barcode } });
+    const { offers: _, ...plain } = item('x');
+    expect(isOp({ id: 'o', type: 'putItem', item: { ...plain, barcode: '012345678905' } })).toBe(true);
+    expect(isOp({ id: 'o', type: 'putItem', item: { ...plain, barcode: '12ab' } })).toBe(false);
+    expect(put('012345678905')).toBe(false); // offers is not part of an item op
+    expect(isOp({ id: 'o', type: 'setStores', stores: [store('a', 'Costco', 'costco', [41, -73])] })).toBe(true);
+    expect(isOp({ id: 'o', type: 'setStores', stores: [store('a', 'Costco', 'costco', [91, -73])] })).toBe(false);
+  });
+
+  it('clears a barcode when the item is saved without one', () => {
+    const state = emptyState();
+    const { offers: _, ...plain } = item('x');
+    const at = { by: 'me', at: TODAY };
+    applyOp(state, { id: '1', type: 'putItem', item: { ...plain, barcode: '012345678905' } }, at);
+    applyOp(state, { id: '2', type: 'putItem', item: plain }, at);
+    expect(state.items[0]!.barcode).toBeUndefined();
+  });
+
+  it('never saves a looked-up price that cannot be compared by unit price', () => {
+    const state = emptyState();
+    state.items = [item('mayo', { costco: { price: 9, size: 30, unit: 'fl oz', source: 'shelf', seen: TODAY } })];
+    const at = { by: 'me', at: TODAY };
+    const set = (offer: Offer) => applyOp(state, { id: 'o', type: 'setOffer', itemId: 'mayo', priceKey: 'stop-shop', offer }, at);
+    set({ price: 4, source: 'lookup', seen: TODAY });
+    set({ price: 4, size: 400, unit: 'g', source: 'lookup', seen: TODAY });
+    expect(state.items[0]!.offers['stop-shop']).toBeUndefined();
+    set({ price: 4, size: 0.887, unit: 'l', source: 'lookup', seen: TODAY });
+    expect(state.items[0]!.offers['stop-shop']).toMatchObject({ unit: 'l' });
+    // A price typed by hand is always saved.
+    set({ price: 5, source: 'shelf', seen: TODAY });
+    expect(state.items[0]!.offers['stop-shop']).toMatchObject({ price: 5, source: 'shelf' });
   });
 });

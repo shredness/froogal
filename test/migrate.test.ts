@@ -34,4 +34,22 @@ describe('upgrading a version 1 database', () => {
     }
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it('keeps everyone already in a version 3 family able to do everything', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'froogal-v3-'));
+    const old = new DatabaseSync(join(dir, 'froogal.db'));
+    old.exec(`
+      CREATE TABLE members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
+      CREATE TABLE invites (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, member INTEGER, pin TEXT, tries INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
+      CREATE TABLE sessions (hash TEXT PRIMARY KEY, member INTEGER NOT NULL, seen INTEGER NOT NULL);
+      CREATE TABLE prices (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, price_key TEXT NOT NULL, offer TEXT NOT NULL, by TEXT NOT NULL);
+      INSERT INTO members (name, owner) VALUES ('Owner', 1), ('Kid', 0);
+      PRAGMA user_version = 3;
+    `);
+    old.close();
+    const db = openDb(dir);
+    expect(db.members().map((m) => [m.name, m.runner])).toEqual([['Owner', true], ['Kid', true]]);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 });

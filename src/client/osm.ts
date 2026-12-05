@@ -12,6 +12,8 @@ export interface Found {
   chain: string;
   address: string;
   miles: number;
+  lat: number;
+  lon: number;
 }
 
 export interface Place {
@@ -43,6 +45,8 @@ export function toStores(places: Place[], here: [number, number], radius: number
       chain: p.extratags?.brand ?? p.name,
       address: [street, a.city ?? a.town ?? a.village ?? a.hamlet ?? a.suburb].filter(Boolean).join(', '),
       miles: miles(here, [Number(p.lat), Number(p.lon)]),
+      lat: Math.round(Number(p.lat) * 1e5) / 1e5,
+      lon: Math.round(Number(p.lon) * 1e5) / 1e5,
     };
     // The search area is a square, so its corners reach past the radius.
     if (store.miles < radius) found.set(`${store.name}|${store.address}`, store);

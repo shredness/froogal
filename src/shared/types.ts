@@ -31,6 +31,8 @@ export interface Item {
   perishable: boolean;
   /** May be chosen when the list does not name a brand. */
   genericOk: boolean;
+  /** The barcode (UPC or EAN) on the pack, for price lookups. */
+  barcode?: string;
   offers: Record<string, Offer>;
 }
 
@@ -41,6 +43,9 @@ export interface Store {
   address: string;
   /** Stores with the same key share one price list. */
   priceKey: string;
+  /** Where the store is, when it was found by search. Narrows price lookups. */
+  lat?: number;
+  lon?: number;
 }
 
 export type PlanStatus =
@@ -83,6 +88,8 @@ export interface Line {
   itemId?: string;
   addedBy: string;
   done?: { by: string; at: string };
+  /** Price lists whose store did not have it on this trip. Cleared when the list is reopened. */
+  missing?: string[];
   plan?: Plan;
 }
 
@@ -93,6 +100,8 @@ export interface ShoppingList {
   status: ListStatus;
   lines: Line[];
   finalizedOn?: string;
+  /** A coordinator marked the list ready for the runner. Cleared when it is finalized. */
+  ready?: { by: string; at: string };
 }
 
 export interface State {

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { applyOp, isOp, type Op } from '../shared/ops.ts';
+import { allowed } from '../shared/roles.ts';
 import type { Db, Member } from './db.ts';
 
 export interface Config {
@@ -27,7 +28,7 @@ const TYPES: Record<string, string> = {
 
 const HEADERS = {
   'Content-Security-Policy':
-    "default-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org; " +
+    "default-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://prices.openfoodfacts.org; " +
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   'X-Content-Type-Options': 'nosniff',
   // OpenStreetMap's usage policy asks for a referrer; send the origin only.
@@ -130,7 +131,8 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
       const ops = body.ops ?? [];
       if (!Array.isArray(ops) || ops.length > MAX_OPS) throw new HttpError(400, 'Bad ops');
       // Invalid ops are acknowledged and dropped so one cannot block a phone's queue.
-      const valid = ops.filter(isOp) as Op[];
+      // So are ops this person's role does not allow.
+      const valid = (ops.filter(isOp) as Op[]).filter((op) => allowed(member, op));
       const at = new Date().toISOString();
       let current;
       try {
@@ -162,7 +164,7 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
         const name = typeof body.name === 'string' ? body.name.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Who is it for?');
         if (db.nameTaken(name)) throw new HttpError(409, `${name} is already in the family. Use "New device link" next to their name.`);
-        invite = db.personInvite({ name });
+        invite = db.personInvite({ name, runner: body.runner === true });
       }
       return send(res, 200, { url: `${origin}/#invite=${invite.token}`, pin: invite.pin });
     }
@@ -172,6 +174,12 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
       if (!member.owner) throw new HttpError(403, 'Only the owner can remove people');
       if (!Number.isInteger(body.id)) throw new HttpError(400, 'Bad id');
       db.remove(body.id as number);
+      return send(res, 200, snapshot(member));
+    }
+    if (path === '/api/role') {
+      if (!member.owner) throw new HttpError(403, 'Only the owner can change roles');
+      if (!Number.isInteger(body.id) || typeof body.runner !== 'boolean') throw new HttpError(400, 'Bad request');
+      db.setRunner(body.id as number, body.runner);
       return send(res, 200, snapshot(member));
     }
     if (path === '/api/signout-others') {

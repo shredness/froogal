@@ -120,6 +120,40 @@ describe('server', () => {
     expect(snap.members.map((m: any) => m.name)).toEqual(['Owner', 'Guest']);
   });
 
+  it('lets a coordinator build the list but not change prices or finalize', async () => {
+    const me = (await json(post('/api/sync', {}, guest))).me;
+    expect(me.runner).toBe(false);
+    const ops = [
+      { id: 'c1', type: 'addLine', listId: 'list-1', lineId: 'b', text: 'eggs', qty: 1, date: '2026-12-05' },
+      { id: 'c2', type: 'setReady', listId: 'list-1', ready: true },
+      { id: 'c3', type: 'setStores', stores: [] },
+      { id: 'c4', type: 'finalize', listId: 'list-1', date: '2026-12-05' },
+    ];
+    const snap = await json(post('/api/sync', { ops }, guest));
+    // Every op is acknowledged so the phone's queue empties, but only allowed ones apply.
+    expect(snap.done).toEqual(['c1', 'c2', 'c3', 'c4']);
+    expect(snap.state.list.lines.map((l: any) => l.text)).toEqual(['milk', 'eggs']);
+    expect(snap.state.list.ready.by).toBe('Guest');
+    expect(snap.state.list.status).toBe('open');
+  });
+
+  it('lets only the owner change roles, and never the owner\'s own', async () => {
+    const guestId = db.members().find((m) => m.name === 'Guest')!.id;
+    expect((await post('/api/role', { id: guestId, runner: true }, guest)).status).toBe(403);
+    expect((await post('/api/role', { id: 1, runner: false }, owner)).status).toBe(200);
+    expect(db.members()[0]!.runner).toBe(true);
+    const snap = await json(post('/api/role', { id: guestId, runner: true }, owner));
+    expect(snap.members.find((m: any) => m.name === 'Guest').runner).toBe(true);
+    await post('/api/role', { id: guestId, runner: false }, owner);
+  });
+
+  it('makes a runner when the invite says so', async () => {
+    const { url, pin } = await json(post('/api/invite', { name: 'Shopper', runner: true }, owner));
+    ip = 4;
+    const joined = await join_(tokenIn(url), { pin });
+    expect((await json(post('/api/sync', {}, joined.cookie))).me.runner).toBe(true);
+  });
+
   it('keeps a history of prices', async () => {
     const item = { id: 'tea', brand: '', product: 'tea', variant: '', aliases: '', perishable: false, genericOk: true };
     const offer = (price: number, seen: string, more = {}) => ({ price, size: 8, unit: 'oz', source: 'shelf', seen, ...more });

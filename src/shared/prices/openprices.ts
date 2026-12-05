@@ -2,7 +2,7 @@
 // that shoppers report from shelf tags and receipts, each tied to a store on
 // OpenStreetMap. Its data is under the Open Database License: say where prices
 // came from if you share them. Reading needs no account.
-import type { Unit } from '../../src/shared/types.ts';
+import type { Unit } from '../types.ts';
 import type { Adapter, Found, Want } from './types.ts';
 
 export const API = 'https://prices.openfoodfacts.org/api/v1/prices';
@@ -74,7 +74,7 @@ export const openPrices: Adapter = {
     }
     await ctx.pause();
     const res = await ctx.fetch(`${API}?${new URLSearchParams(query)}`, {
-      headers: { accept: 'application/json', 'user-agent': 'froogal-fetch/0.1 (family grocery list)' },
+      headers: { accept: 'application/json', ...ctx.headers },
     });
     if (!res.ok) throw new Error(`Open Prices answered ${res.status}`);
     const body = (await res.json()) as { items?: Price[] };
