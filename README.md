@@ -48,3 +48,29 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 - Back up by copying the data folder while the container is stopped.
 - Saved prices are kept: open a price to see its history (up to 50 per item and price list). Deleting an item deletes its history.
 - Price books can be imported and exported on the **Prices** tab. See [the sample](deploy/price-book.sample.json).
+
+## Prices from online sources
+
+Froogal has no network, so online prices come in through a price book. On any computer with Node 24 and internet:
+
+1. Export the price book from the **Prices** tab.
+2. Copy [deploy/price-sources.sample.json](deploy/price-sources.sample.json) to `private/price-sources.json` (git ignores `private/`).
+   Under `stores`, use your price list names (`costco`, `stop-shop`), the store name as it is spelled online, and roughly where you shop.
+   Under `items`, add the barcode printed on each pack you want looked up, keyed by the item's `id` from the export.
+3. `npm run fetch-prices -- --book froogal-prices-….json --sources private/price-sources.json --out found.json`
+4. Import `found.json` on the **Prices** tab. Only the prices it found are changed.
+
+Behind a proxy, set `NODE_USE_ENV_PROXY=1` so Node uses `HTTPS_PROXY`.
+
+What it does:
+
+- Prices come from [Open Prices](https://prices.openfoodfacts.org), an open database of prices that shoppers report from shelf tags and receipts at named stores. It asks once a second at most. Its data is under the Open Database License: say where it came from if you share it. Coverage varies a lot by area, so expect some items not to be found.
+- Found prices are saved with the source **Price database** and the date they were seen, so the price history shows where they came from.
+- A price is never replaced by an older one, and a shelf tag or receipt price you saved in the last 14 days (`keepOwnDays`) is kept. A sale you saved that is still running is kept.
+- Prices older than 90 days (`maxAgeDays`) are ignored. A reported sale is read as its regular price, since its end date is unknown.
+
+### Store sign-ins
+
+The fetcher can load store sign-in details for source adapters that need them, but none ships yet: Costco's and Stop & Shop's terms both forbid automated access to their sites.
+If one is added, its details are read only on the computer running the fetcher, from a secret file named by `NAME_FILE` (preferred; keep it `chmod 600`) or the `NAME` environment variable.
+They never go in the sources file (it refuses them), the repository, the price book or the container, and they are blanked out of everything the fetcher prints.

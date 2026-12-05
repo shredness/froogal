@@ -1,0 +1,11 @@
+{
+  "stores": {
+    "costco": { "name": "Costco", "near": { "lat": 40.0, "lon": -74.0, "km": 25 } },
+    "stop-shop": { "name": "Stop & Shop", "near": { "lat": 40.0, "lon": -74.0, "km": 15 } }
+  },
+  "items": {
+    "sample-mayo": { "barcode": "012345678905" }
+  },
+  "maxAgeDays": 90,
+  "keepOwnDays": 14
+}
