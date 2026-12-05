@@ -70,3 +70,14 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 
 .history { list-style: none; margin: 0; padding: 0; }
 .history li { display: flex; flex-direction: column; padding: 6px 0; border-top: 1px dashed; }
+
+/* In the store: big ticks and a way out for what is not on the shelf. */
+.ln input[type='checkbox'] { width: 32px; height: 32px; }
+.nothere { min-height: 36px; padding: 0 10px; font-size: 13px; color: var(--mut); }
+
+/* On a laptop the stores sit side by side. */
+@media (min-width: 1000px) {
+  body.wide-list header, body.wide-list main { max-width: 1200px; }
+  body.wide-list .receipts { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 0 16px; align-items: start; }
+  nav { max-width: 640px; margin: 0 auto; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
+}

@@ -47,6 +47,10 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
   Runners also look up prices, keep the price book and stores, finalize the split and tick items off while shopping.
   The owner is always a runner and can change anyone else's role on the **Family** tab. People who joined before roles existed are runners.
   A runner sees which lines are new since they last opened the list.
+- In the store, a runner ticks items off (it works with no signal and syncs later). **Not here** moves an item the shelf did not have
+  to the next-best store, staying within the stops you are already making when a stop limit is set. Reopening the list forgets those.
+  The screen stays on while a finalized list is open, where the browser allows it.
+- On a laptop the stores' lists sit side by side.
 - Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.
 - Lost the owner's only device: `docker exec <container> node src/server/main.ts recover`.
 - Back up by copying the data folder while the container is stopped.

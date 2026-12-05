@@ -57,8 +57,14 @@ function row(state: State, line: Line, plan: Plan) {
     h('button', { type: 'button', class: 'what', onclick: () => editLine(line), disabled: state.list.status === 'done' },
       h('span', { class: 'name' }, label, line.qty > 1 && ` ×${line.qty}`, isNew(line) && ' ', isNew(line) && h('span', { class: 'tag' }, 'new')),
       h('span', { class: 'price' }, plan.price ? money(plan.price * line.qty) : ''),
-      h('span', { class: 'detail' }, ...detail(state, plan), line.done && ` · got by ${line.done.by}`),
+      h('span', { class: 'detail' }, ...detail(state, plan), line.done && ` · got by ${line.done.by}`,
+        !!line.missing?.length && ' ',
+        !!line.missing?.length && h('span', { class: 'tag warn' }, `not at ${line.missing.map((k) => keyLabel(state.stores, k)).join(', ')}`)),
     ),
+    ticking && !line.done && plan.priceKey && h('button', {
+      type: 'button', class: 'nothere', title: 'Not on the shelf: move it to the next-best store',
+      onclick: () => dispatch({ type: 'notHere', listId: state.list.id, lineId: line.id, date: today() }),
+    }, 'Not here'),
   );
 }
 
@@ -111,6 +117,8 @@ export function listView(): Node[] {
   if (!state.stores.length) out.push(h('p', { class: 'empty' }, 'Choose your stores on the Stores tab to see where each item goes.'));
   if (!list.lines.length) out.push(h('p', { class: 'empty' }, 'The list is empty.'));
 
+  const receipts = h('div', { class: 'receipts' });
+  out.push(receipts);
   const placed = new Set<string>();
   for (const key of priceKeys(state.stores)) {
     const lines = list.lines.filter((l) => planOf(l).priceKey === key);
@@ -118,7 +126,7 @@ export function listView(): Node[] {
     lines.forEach((l) => placed.add(l.id));
     const where = state.stores.filter((s) => s.priceKey === key).map((s) => s.address || s.name).join(' or ');
     const sum = lines.reduce((n, l) => n + (planOf(l).price ?? 0) * l.qty, 0);
-    out.push(h('section', { class: 'receipt' },
+    receipts.append(h('section', { class: 'receipt' },
       h('h2', {}, keyLabel(state.stores, key)),
       h('p', { class: 'hint' }, where),
       h('ul', {}, ...lines.map((l) => row(state, l, planOf(l)))),
@@ -128,7 +136,7 @@ export function listView(): Node[] {
 
   const rest = list.lines.filter((l) => !placed.has(l.id));
   if (rest.length) {
-    out.push(h('section', { class: 'receipt attention' },
+    receipts.append(h('section', { class: 'receipt attention' },
       h('h2', {}, 'Needs a look'),
       h('p', { class: 'hint' }, 'Nothing is substituted. Tap a line to fix it.'),
       h('ul', {}, ...rest.map((l) => row(state, l, planOf(l)))),

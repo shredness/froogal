@@ -10,6 +10,7 @@ export type Action =
   | { type: 'pickItem'; listId: string; lineId: string; itemId: string; date: string }
   | { type: 'removeLine'; listId: string; lineId: string }
   | { type: 'tick'; listId: string; lineId: string; done: boolean }
+  | { type: 'notHere'; listId: string; lineId: string; date: string }
   | { type: 'setReady'; listId: string; ready: boolean }
   | { type: 'finalize'; listId: string; date: string }
   | { type: 'resplit'; listId: string; date: string }
@@ -137,8 +138,21 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       list.status = 'open';
       delete list.finalizedOn;
       // Ticked lines keep the record of where they were bought.
-      for (const line of list.lines) if (!line.done) delete line.plan;
+      for (const line of list.lines) {
+        if (line.done) continue;
+        delete line.plan;
+        delete line.missing;
+      }
       return;
+    case 'notHere': {
+      // The store did not have it: send it to the next-best stop.
+      const line = find(op.lineId);
+      const key = line?.plan?.priceKey;
+      if (!line || !key || line.done || (list.status !== 'final' && list.status !== 'shopping')) return;
+      line.missing = [...new Set([...(line.missing ?? []), key])].slice(0, MAX_STORES);
+      relock(state, line, op.date);
+      return;
+    }
     case 'setReady':
       if (list.status !== 'open') return;
       if (op.ready) list.ready ??= { by: ctx.by, at: ctx.at };
@@ -247,6 +261,7 @@ const ACTIONS: Record<Action['type'], Record<string, Check>> = {
   removeLine: line,
   tick: { ...line, done: bool },
   setReady: { listId: id, ready: bool },
+  notHere: { ...line, date },
   finalize: { listId: id, date },
   resplit: { listId: id, date },
   reopen: { listId: id },

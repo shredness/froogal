@@ -33,7 +33,29 @@ function render() {
   }
   const views = { list: listView, prices: pricesView, stores: storesView, family: () => familyView(render) };
   $('#view').replaceChildren(...views[tab]());
+  document.body.classList.toggle('wide-list', tab === 'list');
+  keepAwake(runner && tab === 'list' && (data.base.list.status === 'final' || data.base.list.status === 'shopping'));
   status();
+}
+
+// While shopping, the list stays on screen instead of the phone locking.
+let lock: { release(): Promise<void> } | null = null;
+let wantAwake = false;
+function keepAwake(on: boolean) {
+  wantAwake = on && document.visibilityState === 'visible';
+  const wl = (navigator as { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void>; addEventListener(t: string, f: () => void): void }> } }).wakeLock;
+  if (!wl) return;
+  if (wantAwake && !lock) {
+    lock = { release: () => Promise.resolve() };
+    wl.request('screen').then((l) => {
+      lock = l;
+      l.addEventListener('release', () => { if (lock === l) lock = null; });
+      if (!wantAwake) void l.release();
+    }, () => { lock = null; });
+  } else if (!wantAwake && lock) {
+    void lock.release();
+    lock = null;
+  }
 }
 
 function status() {
@@ -121,7 +143,9 @@ render();
 void sync();
 
 addEventListener('online', () => void sync());
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void sync());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { void sync(); render(); }
+});
 setInterval(() => document.visibilityState === 'visible' && data.me && void sync(), 5000);
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js');

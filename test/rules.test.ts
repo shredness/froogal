@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { matchItems, parseLine } from '../src/shared/matching.ts';
 import { applyOp, isOp, type Action } from '../src/shared/ops.ts';
+import { allowed } from '../src/shared/roles.ts';
 import { chooseStops, planLine, planList, priceOn, totals } from '../src/shared/pricing.ts';
 import { emptyState, type Item, type Offer, type State } from '../src/shared/types.ts';
 
@@ -235,6 +236,37 @@ describe('family list', () => {
     const s = finalized();
     run(s, { type: 'setOffer', itemId: 'mayo', priceKey: 'market', offer: offer(1, 48, 'oz') });
     expect(line(s, 'a').plan!.priceKey).toBe('costco');
+  });
+  it('moves an item the store did not have to the next-best store', () => {
+    const s = finalized();
+    expect(line(s, 'a').plan!.priceKey).toBe('costco');
+    run(s, { type: 'notHere', listId, lineId: 'a', date: DAY });
+    expect(line(s, 'a').missing).toEqual(['costco']);
+    expect(line(s, 'a').plan!.priceKey).toBe('market');
+    // A re-split does not send it back.
+    run(s, { type: 'resplit', listId, date: DAY });
+    expect(line(s, 'a').plan!.priceKey).toBe('market');
+    // Nowhere left: it waits for a look instead of being substituted.
+    run(s, { type: 'notHere', listId, lineId: 'a', date: DAY });
+    expect(line(s, 'a').plan!.priceKey).toBeUndefined();
+    // Reopening starts a fresh trip.
+    run(s, { type: 'reopen', listId });
+    expect(line(s, 'a').missing).toBeUndefined();
+  });
+  it('lets a coordinator build the list and say it is ready, and nothing more', () => {
+    const coordinator = { runner: false };
+    expect(allowed(coordinator, { type: 'addLine' })).toBe(true);
+    expect(allowed(coordinator, { type: 'setReady' })).toBe(true);
+    for (const type of ['finalize', 'tick', 'notHere', 'setOffer', 'setStores', 'deleteItem', 'newList'] as const) {
+      expect(allowed(coordinator, { type })).toBe(false);
+      expect(allowed({ runner: true }, { type })).toBe(true);
+    }
+    const s = state();
+    add(s, 'a', 'mayo');
+    run(s, { type: 'setReady', listId, ready: true }, 'Kid');
+    expect(s.list.ready?.by).toBe('Kid');
+    run(s, { type: 'finalize', listId, date: DAY });
+    expect(s.list.ready).toBeUndefined();
   });
   it('records who ticked an item', () => {
     const s = finalized();

@@ -56,7 +56,10 @@ interface Candidate extends Priced {
   offer: Offer;
 }
 
-type LineLike = Pick<Line, 'text' | 'qty' | 'itemId'>;
+type LineLike = Pick<Line, 'text' | 'qty' | 'itemId' | 'missing'>;
+
+/** Price lists this line can still be bought at. */
+const keysFor = (line: LineLike, state: State) => priceKeys(state.stores).filter((k) => !line.missing?.includes(k));
 
 function resolve(line: LineLike, items: Item[]) {
   const picked = line.itemId ? items.find((i) => i.id === line.itemId) : undefined;
@@ -107,7 +110,7 @@ export function planLine(line: LineLike, state: State, date: string, allowed?: s
     return { ...blank, status: match.kind === 'none' ? 'unmatched' : 'ambiguous', label: line.text };
   }
 
-  const keys = priceKeys(state.stores);
+  const keys = keysFor(line, state);
   const all = candidates(match.items, keys, date);
   const usable = allowed ? all.filter((c) => allowed.includes(c.key)) : all;
   const first = match.items[0]!;
@@ -178,7 +181,7 @@ function costsByKey(line: LineLike, state: State, date: string): Map<string, num
   const out = new Map<string, number>();
   const match = resolve(line, state.items);
   if (match.kind !== 'match') return out;
-  const all = candidates(match.items, priceKeys(state.stores), date);
+  const all = candidates(match.items, keysFor(line, state), date);
   if (!all.length) return out;
   if (!comparable(all)) {
     for (const c of all) out.set(c.key, 0);

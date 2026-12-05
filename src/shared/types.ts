@@ -88,6 +88,8 @@ export interface Line {
   itemId?: string;
   addedBy: string;
   done?: { by: string; at: string };
+  /** Price lists whose store did not have it on this trip. Cleared when the list is reopened. */
+  missing?: string[];
   plan?: Plan;
 }
 
