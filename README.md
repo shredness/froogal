@@ -67,6 +67,7 @@ What it does:
 - Prices come from [Open Prices](https://prices.openfoodfacts.org), an open database of prices that shoppers report from shelf tags and receipts at named stores. It asks once a second at most. Its data is under the Open Database License: say where it came from if you share it. Coverage varies a lot by area, so expect some items not to be found.
 - Found prices are saved with the source **Price database** and the date they were seen, so the price history shows where they came from.
 - A price is never replaced by an older one, and a shelf tag or receipt price you saved in the last 14 days (`keepOwnDays`) is kept. A sale you saved that is still running is kept.
+- A price is saved only if it can be compared by unit price. The pack size comes from Open Food Facts, or else from the size you saved. If the item's other prices are by weight and the database lists it by volume (or the other way round), your size is used, or the price is skipped and listed in the report.
 - Prices older than 90 days (`maxAgeDays`) are ignored. A reported sale is read as its regular price, since its end date is unknown.
 
 ### Store sign-ins

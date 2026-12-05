@@ -1,4 +1,5 @@
 import { isOp } from '../../src/shared/ops.ts';
+import { baseUnit } from '../../src/shared/pricing.ts';
 import type { Item, Offer, Store } from '../../src/shared/types.ts';
 import type { Adapter, Context, Found, Sources, StoreSource } from './types.ts';
 
@@ -58,15 +59,26 @@ export function parseSources(raw: unknown): Sources {
   return { stores, items, maxAgeDays: maxAgeDays as number, keepOwnDays: keepOwnDays as number };
 }
 
-/** The offer to save for a found price, or why the current one stays. */
-export function decide(current: Offer | undefined, found: Found, today: string, keepOwnDays: number): Offer | string {
+/**
+ * The offer to save for a found price, or why it is not saved.
+ * `compareBy` holds the units (oz, fl oz, ct) the item's saved prices are in: a price is only worth saving if its unit price can be set against them.
+ */
+export function decide(current: Offer | undefined, found: Found, today: string, keepOwnDays: number, compareBy: Set<string> = new Set()): Offer | string {
   if (current && current.seen >= found.seen) return 'yours is as new';
   if (current && (current.source === 'shelf' || current.source === 'receipt') && current.seen >= addDays(today, -keepOwnDays)) {
     return `your ${current.source} price is recent`;
   }
-  const offer: Offer = { price: found.price, source: 'lookup', seen: found.seen };
-  const size = found.size && found.unit ? { size: found.size, unit: found.unit } : current?.size && current.unit ? { size: current.size, unit: current.unit } : {};
-  Object.assign(offer, size);
+  const fits = (unit: Offer['unit']) => !!unit && (!compareBy.size || compareBy.has(baseUnit(unit)));
+  // The source's pack size first, then the one you saved, whichever compares with your other stores.
+  const size =
+    found.size && fits(found.unit) ? { size: found.size, unit: found.unit! }
+    : current?.size && fits(current.unit) ? { size: current.size, unit: current.unit! }
+    : null;
+  if (!size) {
+    const got = found.size && found.unit ? ` (it is sold by ${baseUnit(found.unit)}, your other prices by ${[...compareBy].join(' or ')})` : '';
+    return `no pack size to compare by unit price${got}`;
+  }
+  const offer: Offer = { price: found.price, ...size, source: 'lookup', seen: found.seen };
   // A sale you saved that is still running is kept.
   if (current?.sale && current.saleEnd && current.saleEnd >= today) {
     offer.sale = current.sale;
@@ -109,7 +121,12 @@ export async function run(book: Book, sources: Sources, adapters: Adapter[], ctx
         if (barcode && !failed) report.notFound.push(`${label(item)} at ${store.name}`);
         continue;
       }
-      const result = decide(want.current, found, today, sources.keepOwnDays);
+      const compareBy = new Set(
+        Object.values(item.offers)
+          .filter((o) => o.size && o.unit)
+          .map((o) => baseUnit(o.unit!)),
+      );
+      const result = decide(want.current, found, today, sources.keepOwnDays, compareBy);
       if (typeof result === 'string') {
         report.kept.push(`${label(item)} at ${store.name}: ${result}`);
       } else {
