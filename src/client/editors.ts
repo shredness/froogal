@@ -2,7 +2,7 @@ import { itemLabel, matchItems } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
 import { SOURCES, UNITS, type Item, type Line, type Offer, type State } from '../shared/types.ts';
 import { button, check, closeDialog, field, h, openDialog, perUnit, today, uid, money } from './dom.ts';
-import { dispatch, view } from './store.ts';
+import { api, dispatch, sync, view } from './store.ts';
 
 const SOURCE_NAMES: Record<string, string> = {
   shelf: 'Shelf tag', receipt: 'Receipt', website: 'Website', circular: 'Weekly circular', coupon: 'Coupon book', other: 'Other',
@@ -15,6 +15,30 @@ function form(onsubmit: () => void, ...children: Parameters<typeof h>[2][]) {
 const input = (value: unknown, props: Record<string, unknown> = {}) => h('input', { value: value ?? '', ...props });
 const decimal = (value: unknown) => input(value, { inputmode: 'decimal', type: 'number', step: 'any', min: 0, max: 100000 });
 const number = (el: HTMLInputElement) => (el.value === '' ? undefined : Number(el.value));
+
+/** Past prices, filled in once the server answers. */
+function history(itemId: string, priceKey: string) {
+  const box = h('div', {});
+  // Send anything still queued first, so a price just saved is listed.
+  void sync()
+    .then(() => api<{ prices: { offer: Offer; by: string }[] }>('/api/history', { itemId, priceKey }))
+    .then(({ prices }) => {
+      if (!prices.length) return;
+      box.replaceChildren(
+        h('h3', {}, 'Price history'),
+        h('ul', { class: 'history' }, ...prices.map(({ offer, by }) => h('li', {},
+          h('span', {}, [offer.seen, SOURCE_NAMES[offer.source], by].filter(Boolean).join(' · ')),
+          h('span', {}, [
+            offer.price ? money(offer.price) : '',
+            offer.sale ? `sale ${money(offer.sale)}${offer.saleEnd ? ` to ${offer.saleEnd}` : ''}` : '',
+            offer.size ? `${offer.size} ${offer.unit}` : '',
+          ].filter(Boolean).join(' · ')),
+        ))),
+      );
+    })
+    .catch(() => box.replaceChildren(h('p', { class: 'hint' }, 'Price history needs a connection.')));
+  return box;
+}
 
 export function editOffer(itemId: string, key: string, after: () => void = closeDialog) {
   const state = view();
@@ -54,6 +78,7 @@ export function editOffer(itemId: string, key: string, after: () => void = close
         item.offers[key] && button('Remove price', () => { dispatch({ type: 'setOffer', itemId, priceKey: key, offer: null }); after(); }),
       ),
     ),
+    history(itemId, key),
   );
 }
 

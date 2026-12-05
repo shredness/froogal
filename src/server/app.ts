@@ -134,13 +134,22 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
       const at = new Date().toISOString();
       let current;
       try {
-        current = db.apply(valid, (state, op) => applyOp(state, op, { by: member.name, at }), MAX_STATE);
+        current = db.apply(valid, (state, op) => {
+          applyOp(state, op, { by: member.name, at });
+          db.trackPrices(state, op, member.name);
+        }, MAX_STATE);
       } catch (e) {
         if (e instanceof RangeError) throw new HttpError(413, 'The family data is full');
         throw e;
       }
       const done = ops.map((o) => (o as { id?: unknown })?.id).filter((i) => typeof i === 'string');
       return send(res, 200, { ...snapshot(member, current), done });
+    }
+
+    if (path === '/api/history') {
+      const { itemId, priceKey } = body;
+      if (typeof itemId !== 'string' || typeof priceKey !== 'string') throw new HttpError(400, 'Bad request');
+      return send(res, 200, { prices: db.priceHistory(itemId, priceKey) });
     }
 
     if (path === '/api/invite') {

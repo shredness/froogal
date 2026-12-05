@@ -43,4 +43,5 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 - Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.
 - Lost the owner's only device: `docker exec <container> node src/server/main.ts recover`.
 - Back up by copying the data folder while the container is stopped.
+- Saved prices are kept: open a price to see its history (up to 50 per item and price list). Deleting an item deletes its history.
 - Price books can be imported and exported on the **Prices** tab. See [the sample](deploy/price-book.sample.json).

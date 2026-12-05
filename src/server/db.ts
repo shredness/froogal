@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { emptyState, type State } from '../shared/types.ts';
+import type { Op } from '../shared/ops.ts';
+import { emptyState, type Offer, type State } from '../shared/types.ts';
 
 export const token = () => randomBytes(32).toString('base64url');
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
@@ -18,6 +19,8 @@ export const LINK_TTL = 2 * DAY;
 export const DEVICE_TTL = 10 * MINUTE;
 const SESSION_TTL = 365 * DAY;
 const PIN_TRIES = 5;
+/** Past prices kept for one item in one price group. */
+export const HISTORY_MAX = 50;
 
 export interface Member {
   id: number;
@@ -44,37 +47,83 @@ interface InviteRow {
 
 export type Joined = { session: string } | { error: string };
 
+/** A price as it was saved. `by` is empty for prices that predate history. */
+export interface PastPrice {
+  offer: Offer;
+  by: string;
+}
+
+// Clipping a coupon is not a new price.
+const observation = (o: Offer) => JSON.stringify([o.price, o.size, o.unit, o.sale, o.saleEnd, o.source, o.seen]);
+
+/**
+ * Remember a saved price. Another save for the same day and source corrects
+ * the last entry, so a typo does not stay in the history.
+ */
+function record(db: DatabaseSync, item: string, key: string, offer: Offer, by: string) {
+  const last = db.prepare('SELECT id, offer FROM prices WHERE item = ? AND price_key = ? ORDER BY id DESC LIMIT 1').get(item, key) as
+    | { id: number; offer: string }
+    | undefined;
+  const before = last && (JSON.parse(last.offer) as Offer);
+  if (before && observation(before) === observation(offer)) return;
+  if (before && before.seen === offer.seen && before.source === offer.source) {
+    db.prepare('UPDATE prices SET offer = ?, by = ? WHERE id = ?').run(JSON.stringify(offer), by, last.id);
+    return;
+  }
+  db.prepare('INSERT INTO prices (item, price_key, offer, by) VALUES (?, ?, ?, ?)').run(item, key, JSON.stringify(offer), by);
+  db.prepare(
+    'DELETE FROM prices WHERE item = ? AND price_key = ? AND id NOT IN (SELECT id FROM prices WHERE item = ? AND price_key = ? ORDER BY id DESC LIMIT ?)',
+  ).run(item, key, item, key, HISTORY_MAX);
+}
+
 const EXPIRED = 'That link or code has expired or was already used.';
 
 function migrate(db: DatabaseSync) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version >= 2) return;
+  if (version >= 3) return;
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec('CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, member INTEGER NOT NULL, seen INTEGER NOT NULL)');
-    const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'members'").get();
-    if (old) {
-      // Version 1 kept one session on the member. Carry sign-ins across.
-      db.exec(`
-        INSERT OR IGNORE INTO sessions (hash, member, seen) SELECT session, id, seen FROM members WHERE session IS NOT NULL;
-        DELETE FROM members WHERE session IS NULL AND owner = 0;
-        CREATE TABLE members_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
-        INSERT INTO members_v2 (id, name, owner) SELECT id, name, owner FROM members;
-        DROP TABLE members;
-        ALTER TABLE members_v2 RENAME TO members;
-        DROP TABLE IF EXISTS invites;
-      `);
-    }
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, member INTEGER, pin TEXT, tries INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
-      PRAGMA user_version = 2;
-    `);
+    if (version < 2) addSessions(db);
+    addHistory(db);
+    db.exec('PRAGMA user_version = 3');
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
   }
+}
+
+/** Start the history with the prices already saved. */
+function addHistory(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS prices (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, price_key TEXT NOT NULL, offer TEXT NOT NULL, by TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS prices_item ON prices (item, price_key, id);
+  `);
+  const row = db.prepare('SELECT state FROM family WHERE id = 1').get() as { state: string } | undefined;
+  for (const item of row ? (JSON.parse(row.state) as State).items : []) {
+    for (const [key, offer] of Object.entries(item.offers)) record(db, item.id, key, offer, '');
+  }
+}
+
+function addSessions(db: DatabaseSync) {
+  db.exec('CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, member INTEGER NOT NULL, seen INTEGER NOT NULL)');
+  const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'members'").get();
+  if (old) {
+    // Version 1 kept one session on the member. Carry sign-ins across.
+    db.exec(`
+      INSERT OR IGNORE INTO sessions (hash, member, seen) SELECT session, id, seen FROM members WHERE session IS NOT NULL;
+      DELETE FROM members WHERE session IS NULL AND owner = 0;
+      CREATE TABLE members_v2 (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
+      INSERT INTO members_v2 (id, name, owner) SELECT id, name, owner FROM members;
+      DROP TABLE members;
+      ALTER TABLE members_v2 RENAME TO members;
+      DROP TABLE IF EXISTS invites;
+    `);
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT, member INTEGER, pin TEXT, tries INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
+  `);
 }
 
 /** Only hashes of links, codes and session tokens are stored. */
@@ -232,6 +281,21 @@ export function openDb(dir: string) {
     read(): { rev: number; state: State } {
       const row = db.prepare('SELECT rev, state FROM family WHERE id = 1').get() as { rev: number; state: string };
       return { rev: row.rev, state: JSON.parse(row.state) as State };
+    },
+
+    /** Keep the history in step with an op. Call from inside `apply`. */
+    trackPrices(state: State, op: Op, by: string) {
+      if (op.type === 'deleteItem') db.prepare('DELETE FROM prices WHERE item = ?').run(op.itemId);
+      if (op.type === 'setOffer' && op.offer && state.items.some((i) => i.id === op.itemId)) {
+        record(db, op.itemId, op.priceKey, op.offer, by);
+      }
+    },
+
+    /** Newest first. */
+    priceHistory(item: string, key: string): PastPrice[] {
+      return (db.prepare('SELECT offer, by FROM prices WHERE item = ? AND price_key = ? ORDER BY id DESC').all(item, key) as unknown as
+        { offer: string; by: string }[])
+        .map((r) => ({ offer: JSON.parse(r.offer) as Offer, by: r.by }));
     },
 
     /** Run `change` on the state, skipping op ids already applied. */

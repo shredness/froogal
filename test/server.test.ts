@@ -120,6 +120,30 @@ describe('server', () => {
     expect(snap.members.map((m: any) => m.name)).toEqual(['Owner', 'Guest']);
   });
 
+  it('keeps a history of prices', async () => {
+    const item = { id: 'tea', brand: '', product: 'tea', variant: '', aliases: '', perishable: false, genericOk: true };
+    const offer = (price: number, seen: string, more = {}) => ({ price, size: 8, unit: 'oz', source: 'shelf', seen, ...more });
+    const set = (id: string, value: unknown) => ({ id, type: 'setOffer', itemId: 'tea', priceKey: 'market', offer: value });
+    const history = async () => (await json(post('/api/history', { itemId: 'tea', priceKey: 'market' }, owner))).prices;
+
+    await post('/api/sync', { ops: [
+      { id: 'h0', type: 'putItem', item },
+      set('h1', offer(4, '2026-11-01')),
+      set('h2', offer(55, '2026-12-01')),
+      set('h3', offer(5, '2026-12-01')), // same day: corrects the typo
+      set('h4', offer(5, '2026-12-01', { clipped: true })),
+      set('h5', null),
+    ] }, owner);
+    expect((await history()).map((p: any) => [p.offer.price, p.offer.seen, p.by])).toEqual([
+      [5, '2026-12-01', 'Owner'],
+      [4, '2026-11-01', 'Owner'],
+    ]);
+    expect((await post('/api/history', { itemId: 'tea', priceKey: 'market' })).status).toBe(401);
+
+    await post('/api/sync', { ops: [{ id: 'h6', type: 'deleteItem', itemId: 'tea' }] }, owner);
+    expect(await history()).toEqual([]);
+  });
+
   it('cuts off a removed phone', async () => {
     await post('/api/remove', { id: 2 }, owner);
     expect((await post('/api/sync', {}, guest)).status).toBe(401);

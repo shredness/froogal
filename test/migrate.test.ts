@@ -17,7 +17,7 @@ describe('upgrading a version 1 database', () => {
       CREATE TABLE members (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL, session TEXT UNIQUE, seen INTEGER NOT NULL);
       CREATE TABLE invites (hash TEXT PRIMARY KEY, owner INTEGER NOT NULL, member INTEGER, expires INTEGER NOT NULL);
       CREATE TABLE applied (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
-      INSERT INTO family VALUES (1, 7, '{"stores":[],"items":[],"list":{"id":"kept","status":"open","lines":[]},"maxStops":null}');
+      INSERT INTO family VALUES (1, 7, '{"stores":[],"items":[{"id":"tea","offers":{"market":{"price":4,"source":"shelf","seen":"2026-01-02"}}}],"list":{"id":"kept","status":"open","lines":[]},"maxStops":null}');
     `);
     const add = old.prepare('INSERT INTO members (name, owner, session, seen) VALUES (?, ?, ?, ?)');
     add.run('Owner', 1, hash('owner-session'), Date.now());
@@ -29,6 +29,7 @@ describe('upgrading a version 1 database', () => {
       expect(db.member('owner-session')).toMatchObject({ name: 'Owner', owner: true });
       expect(db.members().map((m) => [m.name, m.devices])).toEqual([['Owner', 1]]);
       expect(db.read()).toMatchObject({ rev: 7, state: { list: { id: 'kept' } } });
+      expect(db.priceHistory('tea', 'market')).toMatchObject([{ offer: { price: 4 }, by: '' }]);
       db.close();
     }
     rmSync(dir, { recursive: true, force: true });
