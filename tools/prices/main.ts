@@ -7,10 +7,10 @@
 // It reads only the files you name and writes only --out.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { openPrices } from './openprices.ts';
-import { parseSources, run, type Book } from './run.ts';
+import { openPrices } from '../../src/shared/prices/openprices.ts';
+import { parseSources, run, type Book } from '../../src/shared/prices/run.ts';
 import { readSecret, Redactor } from './secrets.ts';
-import type { Adapter, Context } from './types.ts';
+import type { Adapter, Context } from '../../src/shared/prices/types.ts';
 
 /** Every adapter the fetcher knows. Store sign-in adapters are added here. */
 export const ADAPTERS: Adapter[] = [openPrices];
@@ -74,6 +74,7 @@ async function main() {
     fetch,
     log,
     secrets,
+    headers: { 'user-agent': 'froogal-fetch/0.1 (family grocery list)' },
     pause: () => {
       if (first) { first = false; return Promise.resolve(); }
       return new Promise((r) => setTimeout(r, GAP_MS));
@@ -87,7 +88,7 @@ async function main() {
   section('Updated', report.updated);
   section('Kept your price', report.kept);
   section('Not found', report.notFound);
-  section('No barcode in the sources file, so not looked up', report.noBarcode);
+  section('No barcode, so not looked up', report.noBarcode);
   section('Errors', report.errors);
   log(`\nWrote ${found.items.length} items to ${values.out}. Import it on the Prices tab.`);
   if (report.updated.length) log('Prices from Open Prices are under the Open Database License (prices.openfoodfacts.org).');

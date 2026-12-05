@@ -51,12 +51,20 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 
 ## Prices from online sources
 
-Froogal has no network, so online prices come in through a price book. On any computer with Node 24 and internet:
+On the **Prices** tab, press **Look up prices** on a computer or phone with internet (the server itself has none).
+Your browser asks Open Prices for each item that has a **Barcode** (set it in the item), at each of your price lists,
+and saves what it finds like any other price, so every phone gets it. It sends no cookies or referrer, only the barcode and roughly where your stores are.
+A price list is looked for under its chain name (Costco, Stop & Shop), near the stores you added from the zip code search; a store added by hand is matched by name anywhere.
+It takes about a second per item and price list. Then finalize or re-split the list.
+
+### From the command line
+
+The same lookup also runs as a command, through a price book file. On any computer with Node 24 and internet:
 
 1. Export the price book from the **Prices** tab.
 2. Copy [deploy/price-sources.sample.json](deploy/price-sources.sample.json) to `private/price-sources.json` (git ignores `private/`).
    Under `stores`, use your price list names (`costco`, `stop-shop`), the store name as it is spelled online, and roughly where you shop.
-   Under `items`, add the barcode printed on each pack you want looked up, keyed by the item's `id` from the export.
+   Under `items`, you can add or override the barcode on each pack, keyed by the item's `id` from the export. Barcodes saved in the app are used otherwise.
 3. `npm run fetch-prices -- --book froogal-prices-….json --sources private/price-sources.json --out found.json`
 4. Import `found.json` on the **Prices** tab. Only the prices it found are changed.
 
@@ -70,7 +78,7 @@ What it does:
 - A price is saved only if it can be compared by unit price. The pack size comes from Open Food Facts, or else from the size you saved. If the item's other prices are by weight and the database lists it by volume (or the other way round), your size is used, or the price is skipped and listed in the report.
 - Prices older than 90 days (`maxAgeDays`) are ignored. A reported sale is read as its regular price, since its end date is unknown.
 
-### Store sign-ins
+#### Store sign-ins
 
 The fetcher can load store sign-in details for source adapters that need them, but none ships yet: Costco's and Stop & Shop's terms both forbid automated access to their sites.
 If one is added, its details are read only on the computer running the fetcher, from a secret file named by `NAME_FILE` (preferred; keep it `chmod 600`) or the `NAME` environment variable.

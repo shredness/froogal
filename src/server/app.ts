@@ -27,7 +27,7 @@ const TYPES: Record<string, string> = {
 
 const HEADERS = {
   'Content-Security-Policy':
-    "default-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org; " +
+    "default-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://prices.openfoodfacts.org; " +
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   'X-Content-Type-Options': 'nosniff',
   // OpenStreetMap's usage policy asks for a referrer; send the origin only.

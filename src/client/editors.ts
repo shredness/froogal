@@ -108,6 +108,10 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
   const aliases = input(item.aliases, { maxlength: 300, placeholder: 'comma separated' });
   const perishable = input('', { type: 'checkbox', checked: item.perishable });
   const genericOk = input('', { type: 'checkbox', checked: item.genericOk });
+  const barcode = input(item.barcode ?? '', {
+    inputmode: 'numeric', pattern: '[0-9]{8,14}', maxlength: 14, placeholder: 'digits under the stripes, for price lookup',
+    title: '8 to 14 digits',
+  });
 
   openDialog(
     existing ? itemLabel(item) : 'New item',
@@ -118,6 +122,7 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
           item: {
             id: item.id, brand: brand.value.trim(), product: product.value.trim(), variant: variant.value.trim(),
             aliases: aliases.value.trim(), perishable: perishable.checked, genericOk: genericOk.checked,
+            ...(barcode.value.trim() ? { barcode: barcode.value.trim() } : {}),
           },
         });
         created?.(item.id);
@@ -129,6 +134,7 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
       field('Product', product),
       field('Variant', variant),
       field('Nicknames', aliases),
+      field('Barcode', barcode),
       check('Perishable', perishable),
       check('OK to pick when the list names no brand', genericOk),
       h('div', { class: 'row' },

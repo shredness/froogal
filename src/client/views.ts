@@ -4,6 +4,7 @@ import { isOp, type Action } from '../shared/ops.ts';
 import type { Line, Plan, State, Store } from '../shared/types.ts';
 import { editItem, editLine } from './editors.ts';
 import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
+import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
 import { api, data, dispatch, forget, sync, view } from './store.ts';
 
@@ -160,6 +161,8 @@ export function pricesView(): Node[] {
   return [
     h('div', { class: 'row' },
       button('Add item', () => editItem(undefined), 'pri'),
+      h('button', { type: 'button', disabled: lookupRunning(), onclick: () => void lookUpPrices(redraw) },
+        lookupRunning() ? 'Looking up…' : 'Look up prices'),
       button('Import', () => picker.click()),
       button('Export', exportBook),
       picker,
@@ -208,11 +211,12 @@ export async function searchZip(zip: string, radius: number) {
   redraw();
 }
 
-function addStore(name: string, chain: string, address: string) {
+function addStore(name: string, chain: string, address: string, at?: { lat: number; lon: number }) {
+  const where = at && Number.isFinite(at.lat) && Number.isFinite(at.lon) ? { lat: at.lat, lon: at.lon } : {};
   dispatch({
     type: 'setStores',
     stores: [...view().stores, {
-      id: uid(), name: name.slice(0, 80), chain: chain.slice(0, 80), address: address.slice(0, 200), priceKey: chainKey(chain),
+      id: uid(), name: name.slice(0, 80), chain: chain.slice(0, 80), address: address.slice(0, 200), priceKey: chainKey(chain), ...where,
     }],
   });
 }
@@ -259,7 +263,7 @@ export function storesView(): Node[] {
     h('li', { class: 'card' },
       h('b', {}, f.name),
       h('span', {}, `${f.miles.toFixed(1)} mi${f.address ? ' · ' + f.address : ''}`),
-      h('div', { class: 'row' }, button('Add', () => addStore(f.name, f.chain, f.address))),
+      h('div', { class: 'row' }, button('Add', () => addStore(f.name, f.chain, f.address, f))),
     ));
 
   const max = h('select', {

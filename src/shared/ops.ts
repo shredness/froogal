@@ -1,4 +1,4 @@
-import { planLine, planList } from './pricing.ts';
+import { baseUnit, planLine, planList } from './pricing.ts';
 import { SOURCES, UNITS, type Item, type Line, type Offer, type State, type Store } from './types.ts';
 
 // Every change is an op. Phones queue ops while offline and the server applies
@@ -66,6 +66,20 @@ function lockUnticked(state: State, date: string) {
   for (const line of open) line.plan = plans.get(line.id);
 }
 
+/**
+ * A looked-up price is only kept if its unit price can be set against the
+ * item's other prices: it needs a pack size, in the same unit group (oz, fl oz
+ * or ct) as theirs. Prices you type yourself are always kept.
+ */
+export function comparable(item: Item, priceKey: string, offer: Offer): boolean {
+  if (offer.source !== 'lookup') return true;
+  if (!offer.size || !offer.unit) return false;
+  const others = Object.entries(item.offers)
+    .filter(([key, o]) => key !== priceKey && o.size && o.unit)
+    .map(([, o]) => baseUnit(o.unit!));
+  return !others.length || others.includes(baseUnit(offer.unit));
+}
+
 /** Apply an op in place. Ops that no longer make sense are ignored. */
 export function applyOp(state: State, op: Op, ctx: Context): void {
   const list = state.list;
@@ -131,7 +145,10 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       return;
     case 'putItem': {
       const old = state.items.find((i) => i.id === op.item.id);
-      if (old) Object.assign(old, op.item);
+      if (old) {
+        Object.assign(old, op.item);
+        if (op.item.barcode === undefined) delete old.barcode;
+      }
       else if (state.items.length < MAX_ITEMS) state.items.push({ ...op.item, offers: {} });
       return;
     }
@@ -141,6 +158,7 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
     case 'setOffer': {
       const item = state.items.find((i) => i.id === op.itemId);
       if (!item) return;
+      if (op.offer && !comparable(item, op.priceKey, op.offer)) return;
       if (!op.offer) delete item.offers[op.priceKey];
       else item.offers[op.priceKey] = op.offer;
       return;
@@ -204,8 +222,12 @@ const item = shape({
   aliases: str(300),
   perishable: bool,
   genericOk: bool,
+  barcode: optional((v) => typeof v === 'string' && /^\d{8,14}$/.test(v)),
 });
-const store = shape({ id, name: str(80, 1), chain: str(80), address: str(200), priceKey: id });
+const coord = (limit: number): Check => (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit;
+const store = shape({
+  id, name: str(80, 1), chain: str(80), address: str(200), priceKey: id, lat: optional(coord(90)), lon: optional(coord(180)),
+});
 const stores: Check = (v) => Array.isArray(v) && v.length <= MAX_STORES && v.every(store);
 
 const line = { listId: id, lineId: id };

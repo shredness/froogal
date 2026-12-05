@@ -31,6 +31,8 @@ export interface Item {
   perishable: boolean;
   /** May be chosen when the list does not name a brand. */
   genericOk: boolean;
+  /** The barcode (UPC or EAN) on the pack, for price lookups. */
+  barcode?: string;
   offers: Record<string, Offer>;
 }
 
@@ -41,6 +43,9 @@ export interface Store {
   address: string;
   /** Stores with the same key share one price list. */
   priceKey: string;
+  /** Where the store is, when it was found by search. Narrows price lookups. */
+  lat?: number;
+  lon?: number;
 }
 
 export type PlanStatus =

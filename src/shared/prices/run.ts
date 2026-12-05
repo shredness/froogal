@@ -1,6 +1,6 @@
-import { isOp } from '../../src/shared/ops.ts';
-import { baseUnit } from '../../src/shared/pricing.ts';
-import type { Item, Offer, Store } from '../../src/shared/types.ts';
+import { isOp } from '../ops.ts';
+import { baseUnit } from '../pricing.ts';
+import type { Item, Offer, Store } from '../types.ts';
 import type { Adapter, Context, Found, Sources, StoreSource } from './types.ts';
 
 /** What Froogal's Prices tab exports and imports. */
@@ -99,7 +99,7 @@ export async function run(book: Book, sources: Sources, adapters: Adapter[], ctx
   const out: Item[] = [];
 
   for (const item of book.items) {
-    const barcode = sources.items[item.id]?.barcode;
+    const barcode = sources.items[item.id]?.barcode ?? item.barcode;
     if (!barcode) report.noBarcode.push(label(item));
     const offers: Record<string, Offer> = {};
     for (const [priceKey, store] of Object.entries(sources.stores)) {
