@@ -13,6 +13,9 @@ const BASE: Record<Unit, [number, string]> = {
   ct: [1, 'ct'],
 };
 
+/** The unit prices in `unit` are compared in: oz, fl oz or ct. */
+export const baseUnit = (unit: Unit): string => BASE[unit][1];
+
 export interface Priced {
   price: number;
   onSale: boolean;

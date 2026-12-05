@@ -95,6 +95,22 @@ describe('merging found prices', () => {
   });
 });
 
+describe('only prices that compare by unit price are saved', () => {
+  const found = { price: 5, size: 0.887, unit: 'l' as const, seen: '2026-11-30', note: 'test' };
+  it('skips a price with no pack size from the source or from you', () => {
+    expect(decide(undefined, { ...found, size: undefined, unit: undefined }, TODAY, 14)).toMatch(/no pack size/);
+  });
+  it('uses your pack size when the source measures the other way', () => {
+    // Mayo priced by weight elsewhere, but the database lists it by volume.
+    const mine: Offer = { price: 6, size: 30, unit: 'oz', source: 'website', seen: '2026-10-01' };
+    expect(decide(mine, found, TODAY, 14, new Set(['oz']))).toMatchObject({ price: 5, size: 30, unit: 'oz' });
+    expect(decide(undefined, found, TODAY, 14, new Set(['oz']))).toMatch(/sold by fl oz, your other prices by oz/);
+  });
+  it('takes the source size when it matches how the item is compared', () => {
+    expect(decide(undefined, found, TODAY, 14, new Set(['fl oz']))).toMatchObject({ size: 0.887, unit: 'l' });
+  });
+});
+
 describe('a fetch run', () => {
   const fixed = (prices: Record<string, number | Error>): Adapter => ({
     name: 'openprices',
@@ -103,7 +119,7 @@ describe('a fetch run', () => {
       if (!w.barcode) return null;
       const p = prices[w.priceKey];
       if (p instanceof Error) throw p;
-      return p ? { price: p, seen: '2026-11-30', note: 'test' } : null;
+      return p ? { price: p, size: 30, unit: 'oz', seen: '2026-11-30', note: 'test' } : null;
     },
   });
 
@@ -124,6 +140,14 @@ describe('a fetch run', () => {
       }
     }
     expect(state.items[0]!.offers).toMatchObject({ costco: { price: 9 }, 'stop-shop': { price: 4, source: 'lookup' } });
+  });
+  it('compares against how the item is priced at the other stores', async () => {
+    const byVolume: Adapter = { name: 'openprices', secrets: [], lookup: async () => ({ price: 4, size: 1, unit: 'l', seen: '2026-11-30', note: 'test' }) };
+    const book: Book = { items: [item('mayo', { costco: { price: 9, size: 64, unit: 'oz', source: 'website', seen: '2026-10-01' } })] };
+    const { book: out, report } = await run(book, sources(), [byVolume], ctx(), TODAY);
+    // Costco keeps its own 64 oz size; Stop & Shop has no weight to compare by, so nothing is saved there.
+    expect(out.items[0]!.offers).toEqual({ costco: { price: 4, size: 64, unit: 'oz', source: 'lookup', seen: '2026-11-30' } });
+    expect(report.kept.join()).toMatch(/Stop & Shop: no pack size/);
   });
   it('reports a failing source and carries on', async () => {
     const { book: out, report } = await run({ items: [item('mayo')] }, sources(), [fixed({ costco: new Error('busy'), 'stop-shop': 4 })], ctx(), TODAY);
