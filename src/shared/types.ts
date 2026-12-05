@@ -1,7 +1,7 @@
 export const UNITS = ['oz', 'lb', 'g', 'kg', 'fl oz', 'qt', 'gal', 'l', 'ct'] as const;
 export type Unit = (typeof UNITS)[number];
 
-export const SOURCES = ['shelf', 'receipt', 'website', 'circular', 'coupon', 'other'] as const;
+export const SOURCES = ['shelf', 'receipt', 'website', 'circular', 'coupon', 'lookup', 'other'] as const;
 export type Source = (typeof SOURCES)[number];
 
 /** One price for one item in one price group. */

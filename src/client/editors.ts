@@ -5,7 +5,8 @@ import { button, check, closeDialog, field, h, openDialog, perUnit, today, uid, 
 import { api, dispatch, sync, view } from './store.ts';
 
 const SOURCE_NAMES: Record<string, string> = {
-  shelf: 'Shelf tag', receipt: 'Receipt', website: 'Website', circular: 'Weekly circular', coupon: 'Coupon book', other: 'Other',
+  shelf: 'Shelf tag', receipt: 'Receipt', website: 'Website', circular: 'Weekly circular', coupon: 'Coupon book',
+  lookup: 'Price database', other: 'Other',
 };
 
 function form(onsubmit: () => void, ...children: Parameters<typeof h>[2][]) {
