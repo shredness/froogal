@@ -26,6 +26,8 @@ export interface Member {
   id: number;
   name: string;
   owner: boolean;
+  /** Looks up prices, finalizes and shops. Others only build the list. The owner always is. */
+  runner: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ interface InviteRow {
   member: number | null;
   pin: string | null;
   tries: number;
+  runner: number | null;
 }
 
 export type Joined = { session: string } | { error: string };
@@ -80,17 +83,25 @@ const EXPIRED = 'That link or code has expired or was already used.';
 
 function migrate(db: DatabaseSync) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version >= 3) return;
+  if (version >= 4) return;
   db.exec('BEGIN IMMEDIATE');
   try {
     if (version < 2) addSessions(db);
-    addHistory(db);
-    db.exec('PRAGMA user_version = 3');
+    if (version < 3) addHistory(db);
+    addRoles(db);
+    db.exec('PRAGMA user_version = 4');
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
   }
+}
+
+/** Everyone already in the family keeps doing everything they could before. */
+function addRoles(db: DatabaseSync) {
+  const has = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === 'runner');
+  if (!has('members')) db.exec('ALTER TABLE members ADD COLUMN runner INTEGER NOT NULL DEFAULT 1');
+  if (!has('invites')) db.exec('ALTER TABLE invites ADD COLUMN runner INTEGER');
 }
 
 /** Start the history with the prices already saved. */
@@ -139,15 +150,16 @@ export function openDb(dir: string) {
   migrate(db);
   db.prepare('INSERT OR IGNORE INTO family (id, rev, state) VALUES (1, 1, ?)').run(JSON.stringify(emptyState()));
 
-  function put(secret: string, kind: Kind, ttl: number, more: { name?: string; member?: number; pin?: string } = {}) {
+  function put(secret: string, kind: Kind, ttl: number, more: { name?: string; member?: number; pin?: string; runner?: boolean } = {}) {
     db.prepare('DELETE FROM invites WHERE expires <= ?').run(Date.now());
-    db.prepare('INSERT INTO invites (hash, kind, name, member, pin, expires) VALUES (?, ?, ?, ?, ?, ?)').run(
-      hash(secret), kind, more.name ?? null, more.member ?? null, more.pin ? hash(more.pin) : null, Date.now() + ttl,
+    db.prepare('INSERT INTO invites (hash, kind, name, member, pin, runner, expires) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      hash(secret), kind, more.name ?? null, more.member ?? null, more.pin ? hash(more.pin) : null,
+      more.runner === undefined ? null : more.runner ? 1 : 0, Date.now() + ttl,
     );
   }
 
   const find = (secret: string) =>
-    db.prepare('SELECT kind, name, member, pin, tries FROM invites WHERE hash = ? AND expires > ?').get(hash(secret), Date.now()) as
+    db.prepare('SELECT kind, name, member, pin, tries, runner FROM invites WHERE hash = ? AND expires > ?').get(hash(secret), Date.now()) as
       | InviteRow
       | undefined;
 
@@ -160,10 +172,10 @@ export function openDb(dir: string) {
   }
 
   const member = (id: number) => {
-    const row = db.prepare('SELECT id, name, owner FROM members WHERE id = ?').get(id) as
-      | { id: number; name: string; owner: number }
+    const row = db.prepare('SELECT id, name, owner, runner FROM members WHERE id = ?').get(id) as
+      | { id: number; name: string; owner: number; runner: number }
       | undefined;
-    return row && { id: row.id, name: row.name, owner: !!row.owner };
+    return row && { id: row.id, name: row.name, owner: !!row.owner, runner: !!row.owner || !!row.runner };
   };
 
   const nameTaken = (name: string) =>
@@ -193,7 +205,7 @@ export function openDb(dir: string) {
     },
 
     /** A link for one person, plus the code to tell them separately. */
-    personInvite(who: { name: string } | { member: number }) {
+    personInvite(who: { name: string; runner?: boolean } | { member: number }) {
       const t = token();
       const pin = randomFrom('0123456789', 6);
       // A newer invite for the same person replaces the old one.
@@ -242,7 +254,8 @@ export function openDb(dir: string) {
       if (nameTaken(chosen)) return { error: `${chosen} is already in the family. Ask for a new device link instead.` };
       burn(key);
       const owner = invite.kind === 'setup' || invite.kind === 'recover';
-      const created = db.prepare('INSERT INTO members (name, owner) VALUES (?, ?)').run(chosen, owner ? 1 : 0);
+      const runner = owner || invite.runner !== 0;
+      const created = db.prepare('INSERT INTO members (name, owner, runner) VALUES (?, ?, ?)').run(chosen, owner ? 1 : 0, runner ? 1 : 0);
       return { session: startSession(Number(created.lastInsertRowid)) };
     },
 
@@ -257,9 +270,14 @@ export function openDb(dir: string) {
 
     members(): (Member & { devices: number })[] {
       return (db.prepare(
-        'SELECT m.id, m.name, m.owner, COUNT(s.hash) AS devices FROM members m LEFT JOIN sessions s ON s.member = m.id GROUP BY m.id ORDER BY m.id',
-      ).all() as unknown as { id: number; name: string; owner: number; devices: number }[])
-        .map((m) => ({ id: m.id, name: m.name, owner: !!m.owner, devices: m.devices }));
+        'SELECT m.id, m.name, m.owner, m.runner, COUNT(s.hash) AS devices FROM members m LEFT JOIN sessions s ON s.member = m.id GROUP BY m.id ORDER BY m.id',
+      ).all() as unknown as { id: number; name: string; owner: number; runner: number; devices: number }[])
+        .map((m) => ({ id: m.id, name: m.name, owner: !!m.owner, runner: !!m.owner || !!m.runner, devices: m.devices }));
+    },
+
+    /** The owner always stays a runner. */
+    setRunner(id: number, runner: boolean) {
+      db.prepare('UPDATE members SET runner = ? WHERE id = ? AND owner = 0').run(runner ? 1 : 0, id);
     },
 
     /** Remove a person, their devices and unused invites. The owner stays. */

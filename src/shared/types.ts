@@ -98,6 +98,8 @@ export interface ShoppingList {
   status: ListStatus;
   lines: Line[];
   finalizedOn?: string;
+  /** A coordinator marked the list ready for the runner. Cleared when it is finalized. */
+  ready?: { by: string; at: string };
 }
 
 export interface State {

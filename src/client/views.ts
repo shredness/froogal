@@ -6,7 +6,7 @@ import { editItem, editLine } from './editors.ts';
 import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
 import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
-import { api, data, dispatch, forget, sync, view } from './store.ts';
+import { api, data, dispatch, forget, isRunner, sync, view } from './store.ts';
 
 // ---- list ----
 
@@ -29,8 +29,22 @@ function detail(state: State, plan: Plan): (Node | string)[] {
   return out;
 }
 
+// Lines a runner had not seen when they last opened the list are marked new.
+const SEEN_KEY = 'froogal-seen';
+let seenBefore: Set<string> | null = null;
+/** Called when the list tab is opened: what was there last time counts as seen. */
+export function lookedAtList() {
+  const list = view().list;
+  let saved: { list: string; lines: string[] } | null = null;
+  try { saved = JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null'); } catch {}
+  // The first time, nothing is new.
+  seenBefore = saved ? new Set(saved.list === list.id ? saved.lines : []) : new Set(list.lines.map((l) => l.id));
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify({ list: list.id, lines: list.lines.map((l) => l.id) })); } catch {}
+}
+const isNew = (line: Line) => isRunner() && !!seenBefore && !seenBefore.has(line.id) && line.addedBy !== data.me?.name;
+
 function row(state: State, line: Line, plan: Plan) {
-  const ticking = state.list.status === 'final' || state.list.status === 'shopping';
+  const ticking = isRunner() && (state.list.status === 'final' || state.list.status === 'shopping');
   const label = plan.status === 'unmatched' || plan.status === 'ambiguous' ? line.text : plan.label;
   return h('li', { class: line.done ? 'ln done' : 'ln' },
     ticking && h('input', {
@@ -41,7 +55,7 @@ function row(state: State, line: Line, plan: Plan) {
         dispatch({ type: 'tick', listId: state.list.id, lineId: line.id, done: (e.target as HTMLInputElement).checked }),
     }),
     h('button', { type: 'button', class: 'what', onclick: () => editLine(line), disabled: state.list.status === 'done' },
-      h('span', { class: 'name' }, label, line.qty > 1 && ` ×${line.qty}`),
+      h('span', { class: 'name' }, label, line.qty > 1 && ` ×${line.qty}`, isNew(line) && ' ', isNew(line) && h('span', { class: 'tag' }, 'new')),
       h('span', { class: 'price' }, plan.price ? money(plan.price * line.qty) : ''),
       h('span', { class: 'detail' }, ...detail(state, plan), line.done && ` · got by ${line.done.by}`),
     ),
@@ -58,18 +72,23 @@ export function listView(): Node[] {
   const date = today();
 
   const names = { open: 'Open: anyone can add', final: 'Finalized', shopping: 'Shopping now', done: 'Done' };
+  const runner = isRunner();
   const actions: Node[] = [];
   if (list.status === 'open' && list.lines.length) {
-    actions.push(button('Finalize list', () => dispatch({ type: 'finalize', listId, date }), 'pri'));
+    if (runner) actions.push(button('Finalize list', () => dispatch({ type: 'finalize', listId, date }), 'pri'));
+    if (!list.ready) actions.push(button('Ready for the run', () => dispatch({ type: 'setReady', listId, ready: true }), runner ? '' : 'pri'));
+    else actions.push(button('Not ready yet', () => dispatch({ type: 'setReady', listId, ready: false })));
   }
-  if (list.status === 'final' || list.status === 'shopping') {
+  if (!runner) {
+    // A coordinator builds the list; the rest is the runner's.
+  } else if (list.status === 'final' || list.status === 'shopping') {
     actions.push(
       button('Done shopping', () => confirm('Close this list?') && dispatch({ type: 'finish', listId }), 'pri'),
       button('Reopen to edit', () => dispatch({ type: 'reopen', listId })),
       button('Re-split unticked', () => dispatch({ type: 'resplit', listId, date })),
     );
   }
-  if (list.status === 'done') {
+  if (list.status === 'done' && runner) {
     actions.push(button('Start a new list', () => dispatch({ type: 'newList', listId, newId: uid() }), 'pri'));
   }
 
@@ -81,6 +100,13 @@ export function listView(): Node[] {
     ),
     h('div', { class: 'row status' }, h('span', {}, names[list.status]), ...actions),
   ];
+  const fresh = list.lines.filter(isNew).length;
+  if (list.ready || fresh) {
+    out.push(h('p', { class: 'hint' }, [
+      list.ready && `Marked ready for the run by ${list.ready.by}.`,
+      fresh && `${fresh} new line${fresh > 1 ? 's' : ''} since you last looked.`,
+    ].filter(Boolean).join(' ')));
+  }
 
   if (!state.stores.length) out.push(h('p', { class: 'empty' }, 'Choose your stores on the Stores tab to see where each item goes.'));
   if (!list.lines.length) out.push(h('p', { class: 'empty' }, 'The list is empty.'));
@@ -313,7 +339,7 @@ const failed = (e: unknown) => alert(e instanceof Error && e.name === 'Error' ? 
 const copyable = (value: string) =>
   h('input', { readonly: true, value, onfocus: (e: Event) => (e.target as HTMLInputElement).select() });
 
-async function showInvite(who: { name: string } | { memberId: number }, name: string) {
+async function showInvite(who: { name: string; runner: boolean } | { memberId: number }, name: string) {
   try {
     const { url, pin } = await api<{ url: string; pin: string }>('/api/invite', who);
     openDialog(`Invite for ${name}`,
@@ -332,14 +358,22 @@ async function showInvite(who: { name: string } | { memberId: number }, name: st
   }
 }
 
+const ROLE_HINT = 'Coordinators add to the list. Runners also look up prices, keep stores, finalize and tick items off while shopping.';
+
 function inviteSomeone() {
   const name = h('input', { required: true, maxlength: 40, autocomplete: 'off' });
+  const runner = h('input', { type: 'checkbox' });
   openDialog('Invite someone', h('form', {
     onsubmit: (e: Event) => {
       e.preventDefault();
-      if (name.value.trim()) void showInvite({ name: name.value.trim() }, name.value.trim());
+      if (name.value.trim()) void showInvite({ name: name.value.trim(), runner: runner.checked }, name.value.trim());
     },
-  }, field('Their name', name), h('button', { class: 'pri' }, 'Make invite')));
+  },
+    field('Their name', name),
+    h('label', { class: 'check' }, runner, 'Runner'),
+    h('p', { class: 'hint' }, ROLE_HINT),
+    h('button', { class: 'pri' }, 'Make invite'),
+  ));
 }
 
 async function addDevice() {
@@ -363,14 +397,17 @@ export function familyView(signedOut: () => void): Node[] {
     h('h2', {}, 'Family'),
     h('ul', { class: 'cards' }, ...data.members.map((m) => h('li', { class: 'card' },
       h('b', {}, m.name),
-      h('span', {}, [m.owner && 'owner', m.id === me.id && 'you', devices(m.devices)].filter(Boolean).join(' · ')),
+      h('span', {}, [m.owner && 'owner', isRunner(m) ? 'runner' : 'coordinator', m.id === me.id && 'you', devices(m.devices)].filter(Boolean).join(' · ')),
       me.owner && m.id !== me.id && h('div', { class: 'row' },
+        button(isRunner(m) ? 'Make coordinator' : 'Make runner', () =>
+          void api('/api/role', { id: m.id, runner: !isRunner(m) }).then(sync, failed)),
         button('New device link', () => void showInvite({ memberId: m.id }, m.name)),
         button('Remove', () => {
           if (confirm(`Remove ${m.name} and sign out their devices?`)) void api('/api/remove', { id: m.id }).then(sync, failed);
         }),
       ),
     ))),
+    h('p', { class: 'hint' }, ROLE_HINT),
     h('div', { class: 'row' },
       me.owner && button('Invite someone', inviteSomeone, 'pri'),
       button('Add one of my devices', () => void addDevice()),

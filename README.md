@@ -43,6 +43,10 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 
 - Invite someone from the **Family** tab. The link names that person, works once, expires after 48 hours,
   and needs a 6-digit code that you tell them separately. Five wrong codes destroy the invite.
+- Each person is a **coordinator** or a **runner**. Coordinators build the list from their phone and press **Ready for the run**.
+  Runners also look up prices, keep the price book and stores, finalize the split and tick items off while shopping.
+  The owner is always a runner and can change anyone else's role on the **Family** tab. People who joined before roles existed are runners.
+  A runner sees which lines are new since they last opened the list.
 - Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.
 - Lost the owner's only device: `docker exec <container> node src/server/main.ts recover`.
 - Back up by copying the data folder while the container is stopped.

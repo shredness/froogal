@@ -6,8 +6,13 @@ export interface Member {
   id: number;
   name: string;
   owner: boolean;
+  /** Missing only in data saved by an older version, when everyone was one. */
+  runner?: boolean;
   devices?: number;
 }
+
+/** Runners look up prices, finalize and shop. Coordinators build the list. */
+export const isRunner = (m: Member | undefined = data.me) => m?.runner !== false;
 
 interface Saved {
   me?: Member;

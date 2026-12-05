@@ -2,7 +2,7 @@ import { itemLabel, matchItems } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
 import { SOURCES, UNITS, type Item, type Line, type Offer, type State } from '../shared/types.ts';
 import { button, check, closeDialog, field, h, openDialog, perUnit, today, uid, money } from './dom.ts';
-import { api, dispatch, sync, view } from './store.ts';
+import { api, dispatch, isRunner, sync, view } from './store.ts';
 
 const SOURCE_NAMES: Record<string, string> = {
   shelf: 'Shelf tag', receipt: 'Receipt', website: 'Website', circular: 'Weekly circular', coupon: 'Coupon book',
@@ -127,7 +127,7 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
         });
         created?.(item.id);
         // A new item goes straight on to its prices.
-        if (existing) closeDialog();
+        if (existing || !isRunner()) closeDialog();
         else editItem(item.id);
       },
       field('Brand', brand),
@@ -139,7 +139,7 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
       check('OK to pick when the list names no brand', genericOk),
       h('div', { class: 'row' },
         h('button', { class: 'pri' }, existing ? 'Save item' : 'Add item'),
-        existing && button('Delete item', () => {
+        existing && isRunner() && button('Delete item', () => {
           if (confirm(`Delete ${itemLabel(item)} and its prices?`)) {
             dispatch({ type: 'deleteItem', itemId: item.id });
             closeDialog();
@@ -147,9 +147,10 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
         }),
       ),
     ),
-    existing && h('h3', {}, 'Prices'),
-    existing && !state.stores.length && h('p', { class: 'hint' }, 'Add your stores first, on the Stores tab.'),
-    ...(existing ? offerRows(state, item, () => editItem(item.id)) : []),
+    // Prices are the runner's to keep.
+    existing && isRunner() && h('h3', {}, 'Prices'),
+    existing && isRunner() && !state.stores.length && h('p', { class: 'hint' }, 'Add your stores first, on the Stores tab.'),
+    ...(existing && isRunner() ? offerRows(state, item, () => editItem(item.id)) : []),
   );
 }
 
@@ -195,7 +196,7 @@ export function editLine(line: Line) {
     !item && button('Add to the price book', () =>
       editItem(undefined, { product: line.text }, (id) =>
         dispatch({ type: 'pickItem', listId, lineId: line.id, itemId: id, date: today() }))),
-    item && h('h3', {}, `Prices for ${itemLabel(item)}`),
-    ...(item ? offerRows(state, item, () => closeDialog()) : []),
+    item && isRunner() && h('h3', {}, `Prices for ${itemLabel(item)}`),
+    ...(item && isRunner() ? offerRows(state, item, () => closeDialog()) : []),
   );
 }

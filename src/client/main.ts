@@ -1,7 +1,7 @@
 import './styles.css';
 import { RADII } from './osm.ts';
-import { api, data, online, problem, subscribe, sync } from './store.ts';
-import { addLines, familyView, listView, onRedraw, pricesView, searchZip, storesView } from './views.ts';
+import { api, data, isRunner, online, problem, subscribe, sync } from './store.ts';
+import { addLines, familyView, listView, lookedAtList, onRedraw, pricesView, searchZip, storesView } from './views.ts';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
@@ -20,6 +20,12 @@ function render() {
   $('#app').hidden = !signedIn;
   if (!signedIn) return;
 
+  // Prices and stores are the runner's.
+  const runner = isRunner();
+  if (!runner && (tab === 'prices' || tab === 'stores')) tab = 'list';
+  for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
+    b.hidden = !runner && (b.dataset.tab === 'prices' || b.dataset.tab === 'stores');
+  }
   $('#addForm').hidden = tab !== 'list' || data.base.list.status === 'done';
   $('#zipForm').hidden = tab !== 'stores';
   for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
@@ -60,6 +66,7 @@ $('#zipForm').addEventListener('submit', (e) => {
 for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
   b.addEventListener('click', () => {
     tab = b.dataset.tab as Tab;
+    if (tab === 'list') lookedAtList();
     render();
     scrollTo(0, 0);
   });
@@ -109,6 +116,7 @@ addEventListener('hashchange', () => {
 
 subscribe(render, status);
 onRedraw(render);
+lookedAtList();
 render();
 void sync();
 

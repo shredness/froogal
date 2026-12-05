@@ -10,6 +10,7 @@ export type Action =
   | { type: 'pickItem'; listId: string; lineId: string; itemId: string; date: string }
   | { type: 'removeLine'; listId: string; lineId: string }
   | { type: 'tick'; listId: string; lineId: string; done: boolean }
+  | { type: 'setReady'; listId: string; ready: boolean }
   | { type: 'finalize'; listId: string; date: string }
   | { type: 'resplit'; listId: string; date: string }
   | { type: 'reopen'; listId: string }
@@ -126,6 +127,7 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       lockUnticked(state, op.date);
       list.status = list.lines.some((l) => l.done) ? 'shopping' : 'final';
       list.finalizedOn = op.date;
+      delete list.ready;
       return;
     case 'resplit':
       if (list.status === 'final' || list.status === 'shopping') lockUnticked(state, op.date);
@@ -136,6 +138,11 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       delete list.finalizedOn;
       // Ticked lines keep the record of where they were bought.
       for (const line of list.lines) if (!line.done) delete line.plan;
+      return;
+    case 'setReady':
+      if (list.status !== 'open') return;
+      if (op.ready) list.ready ??= { by: ctx.by, at: ctx.at };
+      else delete list.ready;
       return;
     case 'finish':
       if (list.status === 'final' || list.status === 'shopping') list.status = 'done';
@@ -239,6 +246,7 @@ const ACTIONS: Record<Action['type'], Record<string, Check>> = {
   pickItem: { ...line, itemId: id, date },
   removeLine: line,
   tick: { ...line, done: bool },
+  setReady: { listId: id, ready: bool },
   finalize: { listId: id, date },
   resplit: { listId: id, date },
   reopen: { listId: id },
