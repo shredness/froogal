@@ -36,6 +36,27 @@ export interface Item {
   offers: Record<string, Offer>;
 }
 
+/**
+ * A product as one store's receipts name it: the store's item number (or the
+ * printed text), linked once to an item and its pack size so every later
+ * receipt prices that item by itself.
+ */
+export interface StoreCode {
+  priceKey: string;
+  code: string;
+  /** The description as the receipt prints it. */
+  text: string;
+  itemId?: string;
+  size?: number;
+  unit?: Unit;
+  /** Not something the family compares, such as bags or a gift card. */
+  ignore?: boolean;
+  /** The newest receipt that had it: price per pack before and after instant savings. */
+  last: { date: string; price: number; sale?: number };
+  /** How many receipts it has been on. */
+  receipts: number;
+}
+
 export interface Store {
   id: string;
   name: string;
@@ -116,6 +137,8 @@ export interface State {
    * judged by its whole price, since what is not used is wasted.
    */
   bulkRatio?: number | null;
+  /** Receipt products, by store price list. Missing in data saved before receipts. */
+  codes?: StoreCode[];
 }
 
 export const emptyState = (listId = 'list-1'): State => ({

@@ -24,6 +24,7 @@ nav { position: fixed; inset: auto 0 0 0; display: grid; grid-template-columns: 
 nav button[aria-current='true'] { background: var(--ink); color: var(--bg); }
 button { font: 600 15px system-ui, sans-serif; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
 button.pri { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+button.warn { color: var(--warn); border-color: currentColor; }
 input, textarea, select { font: 16px/1.5 system-ui, sans-serif; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
 input[type='checkbox'] { width: 24px; height: 24px; min-height: 0; accent-color: var(--sig); flex: none; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--sig) 60%, transparent); outline-offset: 1px; }

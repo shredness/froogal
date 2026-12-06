@@ -1,0 +1,183 @@
+import { UNITS, type Offer, type State, type StoreCode, type Unit } from './types.ts';
+
+// Receipts are read from text: copied from the store's receipt page, a saved
+// copy of it, or (later) a photo read on the phone. Nothing here signs in
+// anywhere; the person brings the receipt.
+
+/** One bought product on a receipt, as the op carries it. */
+export interface ReceiptLine {
+  /** The store's own number for the product, or the cleaned-up text when it prints none. */
+  code: string;
+  text: string;
+  qty: number;
+  /** What the line cost before instant savings, for all `qty` packs. */
+  amount: number;
+  /** Instant savings and coupons taken off this product, for all packs. */
+  savings: number;
+}
+
+export interface ParsedReceipt {
+  date?: string;
+  total?: number;
+  lines: ReceiptLine[];
+  /** Lines with an amount that were not understood, shown so nothing is lost silently. */
+  skipped: string[];
+}
+
+export const MAX_RECEIPT_LINES = 200;
+export const MAX_CODES = 3000;
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+// Tender, totals and other lines that carry an amount but are not a product.
+const NOT_A_PRODUCT =
+  /\b(SUB ?TOTAL|TOTAL|TAX|BALANCE|CHANGE|CASH|VISA|MASTER ?CARD|AMEX|DEBIT|CREDIT|DISCOVER|TENDER|APPROVED|AMOUNT|PAYMENT|AUTH|YOU SAVED|SAVINGS TOTAL|ITEMS SOLD|REWARDS?|POINTS|DEPOSIT|EBT)\b/i;
+
+// An amount at the end of a line: "8.99", "$8.99", "3.00-", "-3.00", then optional tax flags.
+const AMOUNT_AT_END = /(-?)\$?(\d{1,5}\.\d{2})(-?)(?:\s+[A-Z*]{1,2})?$/;
+
+const QTY_LINE = /^(\d{1,2})\s*@\s*\$?(\d{1,5}\.\d{2})/;
+
+/** Text read from a receipt, as an id that stays the same each time it is printed. */
+export const codeFromText = (text: string) => text.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+function readDate(text: string): string | undefined {
+  for (const m of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g)) {
+    const [, mo, d, y] = m;
+    const year = y!.length === 2 ? 2000 + Number(y) : Number(y);
+    const month = Number(mo);
+    const day = Number(d);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2000 || year > 2100) continue;
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  return undefined;
+}
+
+interface Draft extends ReceiptLine {
+  unit: number;
+}
+
+/**
+ * Read a receipt's text. Handles Costco's layout ("E 1234567 KS EGGS 8.99 N",
+ * instant savings as "345678 /1234567 3.00-") and receipts that print no item
+ * numbers, where a savings line belongs to the product above it.
+ */
+export function parseReceipt(text: string): ParsedReceipt {
+  const raw = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const out: ParsedReceipt = { lines: [], skipped: [] };
+  out.date = readDate(text);
+  const drafts: Draft[] = [];
+  const qtyHints: { at: number; qty: number; each: number }[] = [];
+  // Savings that name their product by number, applied once all products are read.
+  const pointed: { code: string; amount: number; raw: string }[] = [];
+
+  for (const line of raw) {
+    const q = QTY_LINE.exec(line);
+    const after = q ? line.slice(q[0].length).trim() : '';
+    if (q && (!after || /^\$?\d{1,5}\.\d{2}-?(\s+[A-Z*]{1,2})?$/.test(after))) {
+      qtyHints.push({ at: drafts.length, qty: Number(q[1]), each: Number(q[2]) });
+      continue;
+    }
+    const m = AMOUNT_AT_END.exec(line);
+    if (!m) continue; // headers, addresses, member number: nothing to price
+    const amount = Number(m[2]);
+    const negative = m[1] === '-' || m[3] === '-';
+    let rest = line.slice(0, m.index).trim();
+
+    if (NOT_A_PRODUCT.test(rest)) {
+      if (/\bTOTAL\b/i.test(rest) && !/SUB ?TOTAL|SAV/i.test(rest) && !negative) out.total = amount;
+      continue;
+    }
+    // A summary of savings already taken off the products above.
+    if (!negative && /SAVINGS|SAVED|DISCOUNT|COUPON/i.test(rest)) continue;
+    if (negative) {
+      const ref = /\/\s*(\d{3,8})\b/.exec(rest);
+      if (ref) pointed.push({ code: ref[1]!, amount, raw: line });
+      else if (drafts.length) drafts[drafts.length - 1]!.savings = cents(drafts[drafts.length - 1]!.savings + amount);
+      else out.skipped.push(line);
+      continue;
+    }
+    // Inline "2 @ 4.99" before the description.
+    let qty = 1;
+    const inline = /^(\d{1,2})\s*@\s*\$?\d{1,5}\.\d{2}\s+/.exec(rest);
+    if (inline) {
+      qty = Number(inline[1]);
+      rest = rest.slice(inline[0].length);
+    }
+    rest = rest.replace(/^[A-Z]\s+(?=\d{3,8}\s)/, ''); // Costco's leading "E" flag
+    const num = /^(\d{3,8})\s+(.*)$/.exec(rest);
+    const desc = (num ? num[2]! : rest).trim();
+    if (!/[A-Za-z]{2}/.test(desc)) {
+      out.skipped.push(line);
+      continue;
+    }
+    const code = num ? num[1]! : codeFromText(desc);
+    drafts.push({ code, text: desc.slice(0, 80), qty, amount, savings: 0, unit: cents(amount / qty) });
+  }
+
+  // "2 @ 4.99" on its own line belongs to the product it multiplies out to.
+  for (const hint of qtyHints) {
+    const near = [drafts[hint.at - 1], drafts[hint.at]].find(
+      (d) => d && d.qty === 1 && Math.abs(d.amount - hint.qty * hint.each) < 0.02,
+    );
+    if (near) {
+      near.qty = hint.qty;
+      near.unit = hint.each;
+    }
+  }
+
+  for (const p of pointed) {
+    const target = [...drafts].reverse().find((d) => d.code === p.code);
+    if (target) target.savings = cents(target.savings + p.amount);
+    else out.skipped.push(p.raw);
+  }
+
+  // The same product rung up again at the same price is one line with a bigger quantity.
+  for (const d of drafts) {
+    const same = out.lines.find((l) => l.code === d.code && Math.abs(l.amount / l.qty - d.unit) < 0.005);
+    if (same && same.qty + d.qty <= 99) {
+      same.qty += d.qty;
+      same.amount = cents(same.amount + d.amount);
+      same.savings = cents(same.savings + d.savings);
+    } else {
+      out.lines.push({ code: d.code, text: d.text, qty: d.qty, amount: d.amount, savings: d.savings });
+    }
+  }
+  // Savings bigger than the price are a misread, not a free product.
+  for (const l of out.lines) if (l.savings >= l.amount) l.savings = 0;
+  out.lines = out.lines.slice(0, MAX_RECEIPT_LINES);
+  return out;
+}
+
+/** A pack size printed in the description, such as "48OZ", "2 LB" or "40PK". */
+export function sizeFromText(text: string): { size: number; unit: Unit } | undefined {
+  const m = /(\d+(?:\.\d+)?)\s?(FL ?OZ|OZ|LBS?|CT|PK|PACK|GAL|QT|KG|ML|L|G)\b/i.exec(text);
+  if (!m) return undefined;
+  const size = Number(m[1]);
+  const word = m[2]!.toUpperCase().replace(/\s/g, '');
+  const unit: Unit | undefined =
+    word === 'FLOZ' ? 'fl oz' : word === 'OZ' ? 'oz' : word.startsWith('LB') ? 'lb' : word === 'CT' || word === 'PK' || word === 'PACK' ? 'ct'
+      : word === 'GAL' ? 'gal' : word === 'QT' ? 'qt' : word === 'KG' ? 'kg' : word === 'G' ? 'g' : word === 'L' ? 'l' : undefined;
+  if (word === 'ML') return size > 0 ? { size: cents(size / 1000), unit: 'l' } : undefined;
+  return unit && size > 0 && UNITS.includes(unit) ? { size, unit } : undefined;
+}
+
+/** The price a linked receipt product gives, or null while it is not linked or has no size. */
+export function codeOffer(code: StoreCode): Offer | null {
+  if (!code.itemId || !code.size || !code.unit || code.ignore) return null;
+  const offer: Offer = { price: code.last.price, size: code.size, unit: code.unit, source: 'receipt', seen: code.last.date };
+  // A receipt does not say when a sale ends, so it counts for that day only.
+  if (code.last.sale !== undefined && code.last.sale < code.last.price) Object.assign(offer, { sale: code.last.sale, saleEnd: code.last.date });
+  return offer;
+}
+
+/** Put a linked product's receipt price on its item, unless the item has a newer price there. */
+export function applyCodeOffer(state: State, code: StoreCode): { itemId: string; priceKey: string } | null {
+  const offer = codeOffer(code);
+  const item = offer && state.items.find((i) => i.id === code.itemId);
+  if (!offer || !item) return null;
+  const now = item.offers[code.priceKey];
+  if (now && now.seen > offer.seen) return null;
+  item.offers[code.priceKey] = offer;
+  return { itemId: item.id, priceKey: code.priceKey };
+}

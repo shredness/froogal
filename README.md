@@ -57,6 +57,21 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 - Saved prices are kept: open a price to see its history (up to 50 per item and price list). Deleting an item deletes its history.
 - Price books can be imported and exported on the **Prices** tab. See [the sample](deploy/price-book.sample.json).
 
+## Prices from receipts
+
+Froogal never signs in to a store. You bring the receipt.
+
+1. On the **Prices** tab, press **Import receipt** and pick the store.
+2. Open the receipt in your own store account (Costco: **Orders & Purchases**, then **Warehouse**), select its text and paste it,
+   or save the page from your browser and choose the file. A paper receipt's text can be typed or pasted the same way.
+3. Check what it read, then **Save receipt**. The date comes from the receipt; fix it if it is wrong.
+4. The first time a product shows up, tie it to an item and its pack size (a size printed in the description is filled in for you).
+   Products you do not compare, such as bags, can be skipped. After that every receipt prices that item by itself.
+
+A receipt price is the price per pack before instant savings; the savings count as a sale on that day only.
+An older receipt never replaces a newer price, so loading past receipts is safe. Each receipt is kept on the server,
+once even if it is brought in twice, for spotting what the family buys again and again.
+
 ## Prices from online sources
 
 On the **Prices** tab, press **Look up prices** on a computer or phone with internet (the server itself has none).
