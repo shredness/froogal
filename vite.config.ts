@@ -9,7 +9,9 @@ function serviceWorker(): Plugin {
     enforce: 'post',
     generateBundle(_, bundle) {
       const publicFiles = readdirSync('public');
-      const files = [...new Set(['/index.html', ...Object.keys(bundle).map((f) => `/${f}`), ...publicFiles.map((f) => `/${f}`)])];
+      // The PDF reader is big and only needed on a computer importing receipts, so phones do not keep it.
+      const shell = Object.keys(bundle).filter((f) => !/pdf/i.test(f));
+      const files = [...new Set(['/index.html', ...shell.map((f) => `/${f}`), ...publicFiles.map((f) => `/${f}`)])];
       const template = readFileSync('src/client/sw.js', 'utf8');
       const hash = createHash('sha256').update(template + files.join());
       for (const chunk of Object.values(bundle)) hash.update(chunk.type === 'chunk' ? chunk.code : String(chunk.source));

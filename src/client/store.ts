@@ -87,6 +87,18 @@ export async function api<T>(path: string, body: unknown): Promise<T> {
   return json as T;
 }
 
+/** Queued ops to send in one go: at most 200, and well under the server's size limit, since receipts are big. */
+function batch(ops: Op[]): Op[] {
+  let bytes = 0;
+  const out: Op[] = [];
+  for (const op of ops.slice(0, 200)) {
+    bytes += JSON.stringify(op).length;
+    if (out.length && bytes > 300_000) break;
+    out.push(op);
+  }
+  return out;
+}
+
 type Snapshot = { rev: number; state: State; me: Member; members: Member[]; done?: string[] };
 
 let running: Promise<void> | undefined;
@@ -108,7 +120,7 @@ export function sync(): Promise<void> {
 
 async function once() {
   try {
-    const snap = await api<Snapshot>('/api/sync', { ops: data.pending.slice(0, 200) });
+    const snap = await api<Snapshot>('/api/sync', { ops: batch(data.pending) });
     const done = new Set(snap.done);
     const before = JSON.stringify([data.me, data.members, view()]);
     data = {
