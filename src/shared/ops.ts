@@ -1,5 +1,6 @@
 import { baseUnit, planLine, planList } from './pricing.ts';
-import { SOURCES, UNITS, type Item, type Line, type Offer, type State, type Store } from './types.ts';
+import { applyCodeOffer, MAX_CODES, MAX_RECEIPT_LINES, type ReceiptLine } from './receipts.ts';
+import { SOURCES, UNITS, type Item, type Line, type Offer, type State, type Store, type StoreCode, type Unit } from './types.ts';
 
 // Every change is an op. Phones queue ops while offline and the server applies
 // them in arrival order, so two people never overwrite each other's whole list.
@@ -23,7 +24,12 @@ export type Action =
   | { type: 'setStores'; stores: Store[] }
   | { type: 'setMaxStops'; value: number | null }
   | { type: 'setMinStopSavings'; value: number | null }
-  | { type: 'setBulkRatio'; value: number | null };
+  | { type: 'setBulkRatio'; value: number | null }
+  | { type: 'addReceipt'; receiptId: string; priceKey: string; date: string; lines: ReceiptLine[] }
+  | {
+    type: 'linkCode'; priceKey: string; code: string;
+    link: { itemId: string; size: number; unit: Unit } | { ignore: true } | null;
+  };
 
 export type Op = Action & { id: string };
 
@@ -80,6 +86,50 @@ export function comparable(item: Item, priceKey: string, offer: Offer): boolean 
     .filter(([key, o]) => key !== priceKey && o.size && o.unit)
     .map(([, o]) => baseUnit(o.unit!));
   return !others.length || others.includes(baseUnit(offer.unit));
+}
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Remember what a receipt says each product cost. A linked product with a pack
+ * size also prices its item, unless the item already has a newer price there,
+ * so loading old receipts never undoes a fresh one.
+ */
+function addReceipt(state: State, op: Extract<Action, { type: 'addReceipt' }>) {
+  const codes = (state.codes ??= []);
+  const touched = new Set<StoreCode>();
+  for (const line of op.lines) {
+    const price = cents(line.amount / line.qty);
+    const sale = line.savings > 0 ? cents((line.amount - line.savings) / line.qty) : undefined;
+    let code = codes.find((c) => c.priceKey === op.priceKey && c.code === line.code);
+    if (!code) {
+      if (codes.length >= MAX_CODES) continue;
+      code = { priceKey: op.priceKey, code: line.code, text: line.text, last: { date: op.date, price }, receipts: 0 };
+      codes.push(code);
+    }
+    if (!touched.has(code)) code.receipts++;
+    touched.add(code);
+    if (op.date >= code.last.date) {
+      code.last = sale === undefined ? { date: op.date, price } : { date: op.date, price, sale };
+      code.text = line.text;
+    }
+  }
+  return [...touched].map((c) => applyCodeOffer(state, c)).filter((x) => x !== null);
+}
+
+/** Item prices an op wrote from receipts, so the server can keep their history. */
+export function receiptPrices(state: State, op: Op): { itemId: string; priceKey: string }[] {
+  if (op.type === 'addReceipt') {
+    const codes = new Set(op.lines.map((l) => l.code));
+    return (state.codes ?? []).filter((c) => c.priceKey === op.priceKey && codes.has(c.code))
+      .map((c) => ({ itemId: c.itemId ?? '', priceKey: c.priceKey }))
+      .filter((x) => state.items.find((i) => i.id === x.itemId)?.offers[x.priceKey]?.source === 'receipt');
+  }
+  if (op.type === 'linkCode' && op.link && 'itemId' in op.link) {
+    const offer = state.items.find((i) => i.id === (op.link as { itemId: string }).itemId)?.offers[op.priceKey];
+    return offer?.source === 'receipt' ? [{ itemId: op.link.itemId, priceKey: op.priceKey }] : [];
+  }
+  return [];
 }
 
 /** Apply an op in place. Ops that no longer make sense are ignored. */
@@ -175,6 +225,12 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
     }
     case 'deleteItem':
       state.items = state.items.filter((i) => i.id !== op.itemId);
+      for (const code of state.codes ?? []) {
+        if (code.itemId !== op.itemId) continue;
+        delete code.itemId;
+        delete code.size;
+        delete code.unit;
+      }
       return;
     case 'setOffer': {
       const item = state.items.find((i) => i.id === op.itemId);
@@ -196,6 +252,24 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
     case 'setBulkRatio':
       state.bulkRatio = op.value;
       return;
+    case 'addReceipt':
+      addReceipt(state, op);
+      return;
+    case 'linkCode': {
+      const code = state.codes?.find((c) => c.priceKey === op.priceKey && c.code === op.code);
+      if (!code) return;
+      delete code.itemId;
+      delete code.size;
+      delete code.unit;
+      delete code.ignore;
+      if (op.link && 'ignore' in op.link) code.ignore = true;
+      else if (op.link) {
+        if (!state.items.some((i) => i.id === (op.link as { itemId: string }).itemId)) return;
+        Object.assign(code, op.link);
+        applyCodeOffer(state, code);
+      }
+      return;
+    }
   }
 }
 
@@ -251,6 +325,20 @@ const store = shape({
 });
 const stores: Check = (v) => Array.isArray(v) && v.length <= MAX_STORES && v.every(store);
 
+const storeCode: Check = (v) => typeof v === 'string' && /^[A-Z0-9 ]{1,40}$/.test(v);
+const receiptLine = shape({
+  code: storeCode,
+  text: str(80, 1),
+  qty: int(1, 99),
+  amount: (v) => num(v) && (v as number) > 0,
+  savings: num,
+});
+const receiptLines: Check = (v) =>
+  Array.isArray(v) && v.length >= 1 && v.length <= MAX_RECEIPT_LINES && v.every(receiptLine) &&
+  v.every((l: ReceiptLine) => l.savings < l.amount);
+const codeLink: Check = (v) =>
+  v === null || shape({ ignore: (x) => x === true })(v) || shape({ itemId: id, size: (x) => num(x) && (x as number) > 0, unit: oneOf(UNITS) })(v);
+
 const line = { listId: id, lineId: id };
 const text = { text: str(120, 1), qty: int(1, 99), date };
 
@@ -274,6 +362,8 @@ const ACTIONS: Record<Action['type'], Record<string, Check>> = {
   setMaxStops: { value: nullable(int(1, MAX_STORES)) },
   setMinStopSavings: { value: nullable(num) },
   setBulkRatio: { value: nullable(int(2, 20)) },
+  addReceipt: { receiptId: id, priceKey: id, date, lines: receiptLines },
+  linkCode: { priceKey: id, code: storeCode, link: codeLink },
 };
 
 export function isOp(v: unknown): v is Op {

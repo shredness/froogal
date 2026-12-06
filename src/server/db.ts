@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Op } from '../shared/ops.ts';
+import { receiptPrices, type Op } from '../shared/ops.ts';
+import type { ReceiptLine } from '../shared/receipts.ts';
 import { emptyState, type Offer, type State } from '../shared/types.ts';
 
 export const token = () => randomBytes(32).toString('base64url');
@@ -83,18 +84,24 @@ const EXPIRED = 'That link or code has expired or was already used.';
 
 function migrate(db: DatabaseSync) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version >= 4) return;
+  if (version >= 5) return;
   db.exec('BEGIN IMMEDIATE');
   try {
     if (version < 2) addSessions(db);
     if (version < 3) addHistory(db);
-    addRoles(db);
-    db.exec('PRAGMA user_version = 4');
+    if (version < 4) addRoles(db);
+    addPurchases(db);
+    db.exec('PRAGMA user_version = 5');
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
   }
+}
+
+/** Every receipt brought in, kept whole for spotting what the family buys again and again. */
+function addPurchases(db: DatabaseSync) {
+  db.exec('CREATE TABLE IF NOT EXISTS purchases (id TEXT PRIMARY KEY, price_key TEXT NOT NULL, date TEXT NOT NULL, lines TEXT NOT NULL, by TEXT NOT NULL)');
 }
 
 /** Everyone already in the family keeps doing everything they could before. */
@@ -307,6 +314,22 @@ export function openDb(dir: string) {
       if (op.type === 'setOffer' && op.offer && state.items.some((i) => i.id === op.itemId)) {
         record(db, op.itemId, op.priceKey, op.offer, by);
       }
+      if (op.type === 'addReceipt') {
+        // The same receipt brought in twice is kept once.
+        db.prepare('INSERT OR IGNORE INTO purchases (id, price_key, date, lines, by) VALUES (?, ?, ?, ?, ?)')
+          .run(op.receiptId, op.priceKey, op.date, JSON.stringify(op.lines), by);
+      }
+      for (const { itemId, priceKey } of receiptPrices(state, op)) {
+        const offer = state.items.find((i) => i.id === itemId)?.offers[priceKey];
+        if (offer) record(db, itemId, priceKey, offer, by);
+      }
+    },
+
+    /** Receipts brought in for one price list, newest first. */
+    purchases(priceKey: string): { id: string; date: string; lines: ReceiptLine[] }[] {
+      return (db.prepare('SELECT id, date, lines FROM purchases WHERE price_key = ? ORDER BY date DESC').all(priceKey) as unknown as
+        { id: string; date: string; lines: string }[])
+        .map((r) => ({ id: r.id, date: r.date, lines: JSON.parse(r.lines) as ReceiptLine[] }));
     },
 
     /** Newest first. */
