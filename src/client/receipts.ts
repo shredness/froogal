@@ -1,6 +1,6 @@
 import { itemLabel, words } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
-import { parseReceipts, sizeFromText, type ParsedReceipt } from '../shared/receipts.ts';
+import { itemFromText, parseReceipts, sizeFromText, type ParsedReceipt } from '../shared/receipts.ts';
 import { UNITS, type Line, type StoreCode, type Unit } from '../shared/types.ts';
 import { button, check, field, h, money, openDialog, today, uid } from './dom.ts';
 import { pdfText } from './pdf.ts';
@@ -152,31 +152,51 @@ function likelyLines(code: StoreCode, lines: Line[]): Line[] {
   return lines.filter((l) => !l.done && score(l) > 0).sort((a, b) => score(b) - score(a));
 }
 
-/** Every product the receipts named, with its price. Pairing each with an item is optional and can wait. */
+/** Make a price-book item from a receipt product and pair them, with the pack size the description prints. */
+function createItem(code: StoreCode, perishable = false) {
+  const id = uid();
+  dispatch({ type: 'putItem', item: { id, ...itemFromText(code.text), variant: '', aliases: '', perishable, genericOk: true } });
+  const size = code.size && code.unit ? { size: code.size, unit: code.unit } : sizeFromText(code.text);
+  dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { itemId: id, ...size } });
+  return id;
+}
+
+/** Every product the receipts named, with its price. Pairing or creating an item is optional and can wait. */
 export function receiptItems(priceKey: string | undefined, redraw: () => void) {
   const state = view();
+  const again = () => { redraw(); receiptItems(priceKey, redraw); };
   const codes = (state.codes ?? []).filter((c) => !priceKey || c.priceKey === priceKey)
     .sort((a, b) => Number(!!a.ignore) - Number(!!b.ignore) || b.last.date.localeCompare(a.last.date) || a.text.localeCompare(b.text));
-  const unpaired = codes.filter((c) => !c.itemId && !c.ignore).length;
+  const waiting = codes.filter((c) => !c.itemId && !c.ignore);
   openDialog('Items from receipts',
     h('p', { class: 'hint' },
-      unpaired ? `${unpaired} not paired yet. ` : '',
-      'Pair an item with your shopping list or price book whenever you like; its receipt price then counts in the split.'),
+      waiting.length ? `${plural(waiting.length, 'item')} not in the price book yet. ` : '',
+      'Create an item from a receipt line, or pair it with your shopping list or price book, whenever you like. Its receipt price then counts in the split.'),
+    waiting.length > 1 && h('div', { class: 'row' }, button(`Create items for all ${waiting.length}`, () => {
+      if (!confirm(`Add ${plural(waiting.length, 'item')} to the price book, named from the receipts? Pack sizes printed on the receipt are filled in; add the rest when you like.`)) return;
+      for (const c of waiting) createItem(c);
+      again();
+    })),
     !codes.length ? h('p', { class: 'empty' }, 'No receipts yet.') : h('ul', { class: 'cards' }, ...codes.map((c) => {
       const item = c.itemId ? state.items.find((i) => i.id === c.itemId) : undefined;
       const offer = item?.offers[c.priceKey];
       const p = offer && priceOn(offer, today());
-      return h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => pair(c, redraw) },
-        h('b', {}, c.text, ' ', h('span', { class: c.ignore || item ? 'tag' : 'tag warn' }, c.ignore ? 'skipped' : item ? itemLabel(item) : 'pair')),
+      const unpaired = !item && !c.ignore;
+      return h('li', { class: 'card' },
+        h('b', {}, c.text, ' ', h('span', { class: unpaired ? 'tag warn' : 'tag' }, c.ignore ? 'skipped' : item ? itemLabel(item) : 'not in price book')),
         h('span', {}, [
           `${money(perPack(c))} a pack`,
           c.last.sale !== undefined ? `${money(c.last.price)} before savings` : '',
           c.last.date,
           keyLabel(state.stores, c.priceKey),
           c.receipts > 1 ? `on ${c.receipts} receipts` : '',
-          p && p.unitPrice !== undefined ? `${money(p.unitPrice)}/${p.baseUnit}` : '',
+          p ? (p.unitPrice !== undefined ? `${money(p.unitPrice)}/${p.baseUnit}` : 'pack size not set') : '',
         ].filter(Boolean).join(' · ')),
-      ));
+        h('div', { class: 'row' },
+          unpaired && button('Create item', () => { createItem(c); again(); }, 'pri'),
+          button(unpaired ? 'Pair with…' : 'Change', () => pair(c, redraw)),
+        ),
+      );
     })),
   );
 }
@@ -203,13 +223,14 @@ function pair(code: StoreCode, redraw: () => void) {
     items.length > 0 && h('optgroup', { label: 'Price book' }, ...items.map((i) => h('option', { value: `item:${i.id}` }, itemLabel(i)))),
     h('option', { value: 'new' }, 'New item named from the receipt'),
   );
-  const size = h('input', { type: 'number', step: 'any', min: 0, max: 100000, inputmode: 'decimal', required: true, value: code.size ?? guess?.size ?? '' });
+  const size = h('input', { type: 'number', step: 'any', min: 0, max: 100000, inputmode: 'decimal', value: code.size ?? guess?.size ?? '' });
   const unit = h('select', { value: code.unit ?? guess?.unit ?? 'oz' }, ...UNITS.map((u) => h('option', { value: u }, u)));
   const perishable = h('input', { type: 'checkbox' });
 
-  const newItem = (product: string) => {
+  const newItem = (named?: string) => {
     const id = uid();
-    dispatch({ type: 'putItem', item: { id, brand: '', product: product.slice(0, 80), variant: '', aliases: '', perishable: perishable.checked, genericOk: true } });
+    const name = named ? { brand: '', product: named.slice(0, 80) } : itemFromText(code.text);
+    dispatch({ type: 'putItem', item: { id, ...name, variant: '', aliases: '', perishable: perishable.checked, genericOk: true } });
     return id;
   };
 
@@ -219,9 +240,9 @@ function pair(code: StoreCode, redraw: () => void) {
     h('form', {
       onsubmit: (e: Event) => {
         e.preventDefault();
-        if (!pick.value || !(Number(size.value) > 0)) return;
+        if (!pick.value) return;
         let itemId: string;
-        if (pick.value === 'new') itemId = newItem(code.text);
+        if (pick.value === 'new') itemId = newItem();
         else if (pick.value.startsWith('item:')) itemId = pick.value.slice(5);
         else {
           const line = state.list.lines.find((l) => l.id === pick.value.slice(5));
@@ -230,16 +251,21 @@ function pair(code: StoreCode, redraw: () => void) {
           // The list line now means this item, so the split uses the receipt price.
           if (line.itemId !== itemId) dispatch({ type: 'pickItem', listId, lineId: line.id, itemId, date: today() });
         }
-        dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { itemId, size: Number(size.value), unit: unit.value as Unit } });
+        const sized = Number(size.value) > 0 ? { size: Number(size.value), unit: unit.value as Unit } : {};
+        dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { itemId, ...sized } });
         back();
       },
     },
       field('Pair with', pick),
       check('Perishable (for a new item)', perishable),
       h('div', { class: 'pair' }, field('Pack size', size), field('Unit', unit)),
-      h('p', { class: 'hint' }, 'The pack size makes the price comparable by unit. For meat and other packs priced by weight, use a typical pack.'),
+      h('p', { class: 'hint' }, 'The pack size makes the price comparable by unit; it can be added later. For meat and other packs priced by weight, use a typical pack.'),
       h('div', { class: 'row' },
         h('button', { class: 'pri' }, 'Pair'),
+        !code.itemId && button('Create item from receipt', () => {
+          pick.value = 'new';
+          pick.form?.requestSubmit();
+        }),
         !code.ignore && button('Not something we compare', () => {
           dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { ignore: true } });
           back();

@@ -201,7 +201,7 @@ export function pricesView(): Node[] {
       h('button', { type: 'button', disabled: lookupRunning(), onclick: () => void lookUpPrices(redraw) },
         lookupRunning() ? 'Looking up…' : 'Look up prices'),
       button('Import receipts', () => importReceipt(redraw)),
-      codes.length > 0 && button(waiting ? `Receipt items (${waiting} to pair)` : 'Receipt items',
+      codes.length > 0 && button(waiting ? `Receipt items (${waiting} new)` : 'Receipt items',
         () => receiptItems(undefined, redraw), waiting ? 'warn' : ''),
       button('Import', () => picker.click()),
       button('Export', exportBook),

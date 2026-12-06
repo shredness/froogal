@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/server/db.ts';
 import { applyOp, isOp, type Action, type Op } from '../src/shared/ops.ts';
 import { linesFromItems } from '../src/client/pdf.ts';
-import { parseReceipt, parseReceipts, sizeFromText } from '../src/shared/receipts.ts';
+import { itemFromText, parseReceipt, parseReceipts, sizeFromText } from '../src/shared/receipts.ts';
 import { allowed } from '../src/shared/roles.ts';
 import { emptyState, type State } from '../src/shared/types.ts';
 
@@ -94,6 +94,11 @@ describe('reading a receipt', () => {
     ])).toEqual(['E 1234567 KS ORGEGGS 8.99', 'TOTAL 8.99']);
   });
 
+  it('names items from receipt descriptions', () => {
+    expect(itemFromText('KS ORG EGGS 24CT')).toEqual({ brand: 'Kirkland', product: 'Org Eggs' });
+    expect(itemFromText('GREEK YOGURT 48OZ')).toEqual({ brand: '', product: 'Greek Yogurt' });
+  });
+
   it('reads pack sizes printed in descriptions', () => {
     expect(sizeFromText('GREEK YOGURT 48OZ')).toEqual({ size: 48, unit: 'oz' });
     expect(sizeFromText('KS BATH TISSUE 30PK')).toEqual({ size: 30, unit: 'ct' });
@@ -150,6 +155,18 @@ describe('receipt prices', () => {
     expect(state.items[0]!.offers.costco!.source).toBe('shelf');
     applyOp(state, op(receipt('2026-12-06', 19.98)), ctx);
     expect(state.items[0]!.offers.costco).toMatchObject({ price: 9.99, source: 'receipt', seen: '2026-12-06' });
+  });
+
+  it('pairs without a pack size, keeping a size already saved', () => {
+    const state = family();
+    applyOp(state, op(receipt('2026-12-03', 17.98)), ctx);
+    const bare: Action = { type: 'linkCode', priceKey: 'costco', code: '1234567', link: { itemId: 'eggs' } };
+    expect(isOp(op(bare))).toBe(true);
+    applyOp(state, op(bare), ctx);
+    expect(state.items[0]!.offers.costco).toEqual({ price: 8.99, source: 'receipt', seen: '2026-12-03' });
+    applyOp(state, op({ type: 'setOffer', itemId: 'eggs', priceKey: 'costco', offer: { price: 8.99, size: 24, unit: 'ct', source: 'shelf', seen: '2026-12-03' } }), ctx);
+    applyOp(state, op(receipt('2026-12-06', 19.98)), ctx);
+    expect(state.items[0]!.offers.costco).toEqual({ price: 9.99, size: 24, unit: 'ct', source: 'receipt', seen: '2026-12-06' });
   });
 
   it('skips products the family does not compare, and forgets links to deleted items', () => {
