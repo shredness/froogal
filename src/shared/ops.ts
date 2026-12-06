@@ -28,7 +28,8 @@ export type Action =
   | { type: 'addReceipt'; receiptId: string; priceKey: string; date: string; lines: ReceiptLine[] }
   | {
     type: 'linkCode'; priceKey: string; code: string;
-    link: { itemId: string; size: number; unit: Unit } | { ignore: true } | null;
+    /** Without a pack size the item gets the receipt price but no unit price until one is added. */
+    link: { itemId: string; size?: number; unit?: Unit } | { ignore: true } | null;
   };
 
 export type Op = Action & { id: string };
@@ -337,7 +338,8 @@ const receiptLines: Check = (v) =>
   Array.isArray(v) && v.length >= 1 && v.length <= MAX_RECEIPT_LINES && v.every(receiptLine) &&
   v.every((l: ReceiptLine) => l.savings < l.amount);
 const codeLink: Check = (v) =>
-  v === null || shape({ ignore: (x) => x === true })(v) || shape({ itemId: id, size: (x) => num(x) && (x as number) > 0, unit: oneOf(UNITS) })(v);
+  v === null || shape({ ignore: (x) => x === true })(v) || shape({ itemId: id })(v) ||
+  shape({ itemId: id, size: (x) => num(x) && (x as number) > 0, unit: oneOf(UNITS) })(v);
 
 const line = { listId: id, lineId: id };
 const text = { text: str(120, 1), qty: int(1, 99), date };

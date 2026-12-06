@@ -155,8 +155,10 @@ export function parseReceipt(text: string): ParsedReceipt {
 }
 
 /** A pack size printed in the description, such as "48OZ", "2 LB" or "40PK". */
+const SIZE_IN_TEXT = /(\d+(?:\.\d+)?)\s?(FL ?OZ|OZ|LBS?|CT|PK|PACK|GAL|QT|KG|ML|L|G)\b/i;
+
 export function sizeFromText(text: string): { size: number; unit: Unit } | undefined {
-  const m = /(\d+(?:\.\d+)?)\s?(FL ?OZ|OZ|LBS?|CT|PK|PACK|GAL|QT|KG|ML|L|G)\b/i.exec(text);
+  const m = SIZE_IN_TEXT.exec(text);
   if (!m) return undefined;
   const size = Number(m[1]);
   const word = m[2]!.toUpperCase().replace(/\s/g, '');
@@ -167,10 +169,11 @@ export function sizeFromText(text: string): { size: number; unit: Unit } | undef
   return unit && size > 0 && UNITS.includes(unit) ? { size, unit } : undefined;
 }
 
-/** The price a linked receipt product gives, or null while it is not linked or has no size. */
+/** The price a linked receipt product gives, or null while it is not linked. */
 export function codeOffer(code: StoreCode): Offer | null {
-  if (!code.itemId || !code.size || !code.unit || code.ignore) return null;
-  const offer: Offer = { price: code.last.price, size: code.size, unit: code.unit, source: 'receipt', seen: code.last.date };
+  if (!code.itemId || code.ignore) return null;
+  const offer: Offer = { price: code.last.price, source: 'receipt', seen: code.last.date };
+  if (code.size && code.unit) Object.assign(offer, { size: code.size, unit: code.unit });
   // A receipt does not say when a sale ends, so it counts for that day only.
   if (code.last.sale !== undefined && code.last.sale < code.last.price) Object.assign(offer, { sale: code.last.sale, saleEnd: code.last.date });
   return offer;
@@ -183,8 +186,26 @@ export function applyCodeOffer(state: State, code: StoreCode): { itemId: string;
   if (!offer || !item) return null;
   const now = item.offers[code.priceKey];
   if (now && now.seen > offer.seen) return null;
+  // No size on the link: keep the one already saved for this item here.
+  if (!offer.size && now?.size && now.unit) Object.assign(offer, { size: now.size, unit: now.unit });
   item.offers[code.priceKey] = offer;
   return { itemId: item.id, priceKey: code.priceKey };
+}
+
+const titleCase = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+/**
+ * A price-book item made from a receipt's short description: Costco's "KS"
+ * becomes the Kirkland brand and the pack size moves out of the name.
+ */
+export function itemFromText(text: string): { brand: string; product: string } {
+  let rest = text.replace(SIZE_IN_TEXT, ' ').replace(/\s+/g, ' ').trim();
+  let brand = '';
+  if (/^KS\b/i.test(rest)) {
+    brand = 'Kirkland';
+    rest = rest.replace(/^KS\s*/i, '');
+  }
+  return { brand, product: titleCase(rest || text).slice(0, 80) };
 }
 
 /** What a line is, for telling receipts apart. */

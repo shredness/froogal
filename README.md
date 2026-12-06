@@ -66,8 +66,10 @@ Froogal never signs in to a store. You bring the receipts.
    A file holding several receipts is split into one per receipt. A saved web page or pasted text works too.
    Files are read on this device; the PDF reader is part of Froogal and loads only when needed.
 3. Check what it read. Each receipt's date comes from the receipt; fix any marked **needs a date**. Then **Save receipts**.
-4. **Receipt items** lists every product the receipts named, with its price a pack. Pair one with a line on the shopping list
-   or an item in the price book whenever you like, and give its pack size (a size printed in the description is filled in).
+4. **Receipt items** lists every product the receipts named, with its price a pack. Whenever you like, **Create item** adds it to
+   the price book, named from the receipt (Costco's "KS" becomes Kirkland) with the pack size the description prints,
+   or **Create items for all** does every new one at once. **Pair with…** ties it to a line on the shopping list or an existing item instead.
+   A pack size can be added later; until then the item has a price but no unit price.
    Products you do not compare, such as bags, can be skipped. A paired product prices its item from every later receipt.
 
 A receipt price is the price per pack before instant savings; the savings count as a sale on that day only.
