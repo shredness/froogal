@@ -154,19 +154,28 @@ export function parseReceipt(text: string): ParsedReceipt {
   return out;
 }
 
-/** A pack size printed in the description, such as "48OZ", "2 LB" or "40PK". */
-const SIZE_IN_TEXT = /(\d+(?:\.\d+)?)\s?(FL ?OZ|OZ|LBS?|CT|PK|PACK|GAL|QT|KG|ML|L|G)\b/i;
+/** A pack size printed in the description, such as "48OZ", "2 LB", "40PK" or Amazon's "16 Ounce (Pack of 6)". */
+const SIZE_IN_TEXT =
+  /(\d+(?:\.\d+)?)\s?(FL\.? ?OZ|FLUID OUNCES?|OUNCES?|OZ|POUNDS?|LBS?|COUNT|CT|PK|PACK|GALLONS?|GAL|QUARTS?|QT|KILOGRAMS?|KG|MILLILITERS?|ML|LITERS?|LITRES?|L|GRAMS?|G)\b/i;
+
+const WORD_UNITS: [RegExp, Unit][] = [
+  [/^(FL\.?OZ|FLUIDOUNCES?)$/, 'fl oz'], [/^(OZ|OUNCES?)$/, 'oz'], [/^(LBS?|POUNDS?)$/, 'lb'],
+  [/^(CT|PK|PACK|COUNT)$/, 'ct'], [/^(GAL|GALLONS?)$/, 'gal'], [/^(QT|QUARTS?)$/, 'qt'],
+  [/^(KG|KILOGRAMS?)$/, 'kg'], [/^(G|GRAMS?)$/, 'g'], [/^(L|LITERS?|LITRES?)$/, 'l'],
+];
 
 export function sizeFromText(text: string): { size: number; unit: Unit } | undefined {
   const m = SIZE_IN_TEXT.exec(text);
   if (!m) return undefined;
-  const size = Number(m[1]);
+  let size = Number(m[1]);
   const word = m[2]!.toUpperCase().replace(/\s/g, '');
-  const unit: Unit | undefined =
-    word === 'FLOZ' ? 'fl oz' : word === 'OZ' ? 'oz' : word.startsWith('LB') ? 'lb' : word === 'CT' || word === 'PK' || word === 'PACK' ? 'ct'
-      : word === 'GAL' ? 'gal' : word === 'QT' ? 'qt' : word === 'KG' ? 'kg' : word === 'G' ? 'g' : word === 'L' ? 'l' : undefined;
-  if (word === 'ML') return size > 0 ? { size: cents(size / 1000), unit: 'l' } : undefined;
-  return unit && size > 0 && UNITS.includes(unit) ? { size, unit } : undefined;
+  if (/^(ML|MILLILITERS?)$/.test(word)) return size > 0 ? { size: cents(size / 1000), unit: 'l' } : undefined;
+  const unit = WORD_UNITS.find(([re]) => re.test(word))?.[1];
+  if (!unit || !(size > 0) || !UNITS.includes(unit)) return undefined;
+  // "16 Ounce (Pack of 6)" is 96 oz in all.
+  const packs = /\(?\s*pack of (\d{1,3})\s*\)?/i.exec(text.slice(m.index + m[0].length));
+  if (packs && unit !== 'ct' && Number(packs[1]) > 1) size = cents(size * Number(packs[1]));
+  return { size, unit };
 }
 
 /** The price a linked receipt product gives, or null while it is not linked. */
@@ -199,7 +208,8 @@ const titleCase = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.to
  * becomes the Kirkland brand and the pack size moves out of the name.
  */
 export function itemFromText(text: string): { brand: string; product: string } {
-  let rest = text.replace(SIZE_IN_TEXT, ' ').replace(/\s+/g, ' ').trim();
+  let rest = text.replace(SIZE_IN_TEXT, ' ').replace(/\(?\s*pack of \d+\s*\)?/i, ' ')
+    .replace(/\s+/g, ' ').replace(/[\s,]+$/, '').trim();
   let brand = '';
   if (/^KS\b/i.test(rest)) {
     brand = 'Kirkland';

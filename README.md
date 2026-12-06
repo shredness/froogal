@@ -73,6 +73,19 @@ Froogal never signs in to a store. You bring the receipts.
    Products you do not compare, such as bags, can be skipped. A paired product prices its item from every later receipt.
 
 A receipt price is the price per pack before instant savings; the savings count as a sale on that day only.
+
+### Amazon
+
+Amazon has no receipt PDFs to save, but it will send your order history. On amazon.com go to **Account**, **Manage your data**,
+**Request your data**, choose **Your Orders**, and confirm the email. Amazon emails a link when the file is ready (usually hours).
+Add a store named **Amazon** on the Stores tab, then choose the ZIP (or the `Retail.OrderHistory.1.csv` inside it) in
+**Import receipts**. Each order becomes one receipt and the ASIN is the product code. By default only the last year and only
+items whose title prints a pack size are read, which leaves out most things that are not groceries. Whole Foods in-store
+purchases are not in this file.
+
+For a current price, open the product page in your own browser, select all, copy, and paste it into **Fill from a product page**
+in the price editor. Froogal reads the price and the unit price Amazon prints (for example "$0.15 / Ounce") and works out the pack
+size from them. This works for other stores' product pages too. Froogal itself never fetches Amazon pages.
 An older receipt never replaces a newer price, so loading past receipts is safe. Each receipt is kept on the server,
 once even if it is brought in twice, for spotting what the family buys again and again.
 

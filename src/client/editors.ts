@@ -1,5 +1,6 @@
 import { itemLabel, matchItems } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
+import { pagePrice } from '../shared/amazon.ts';
 import { SOURCES, UNITS, type Item, type Line, type Offer, type State } from '../shared/types.ts';
 import { button, check, closeDialog, field, h, openDialog, perUnit, today, uid, money } from './dom.ts';
 import { api, dispatch, isRunner, sync, view } from './store.ts';
@@ -55,6 +56,21 @@ export function editOffer(itemId: string, key: string, after: () => void = close
   const clipRequired = input('', { type: 'checkbox', checked: old.clipRequired });
   const clipped = input('', { type: 'checkbox', checked: old.clipped });
   const source = h('select', { value: 'shelf' }, ...SOURCES.map((s) => h('option', { value: s }, SOURCE_NAMES[s]!)));
+  const pasted = h('textarea', { rows: 3, placeholder: 'Open the product page in your browser, select all, copy, and paste here' });
+  const read = h('p', { class: 'hint', role: 'status' });
+  const fill = () => {
+    const got = pagePrice(pasted.value);
+    if (!got) return void (read.textContent = 'No price found in the pasted text.');
+    price.value = String(got.price);
+    if (got.size && got.unit) {
+      size.value = String(got.size);
+      unit.value = got.unit;
+    }
+    source.value = 'website';
+    read.textContent = got.unitPrice !== undefined
+      ? `${money(got.price)}, ${money(got.unitPrice)} per ${got.unit}, so about ${got.size} ${got.unit}. Check the pack size, then save.`
+      : `${money(got.price)}. No unit price on the page: add the pack size, then save.`;
+  };
 
   openDialog(
     `${keyLabel(state.stores, key)}: ${itemLabel(item)}`,
@@ -68,6 +84,12 @@ export function editOffer(itemId: string, key: string, after: () => void = close
         dispatch({ type: 'setOffer', itemId, priceKey: key, offer });
         after();
       },
+      h('details', {},
+        h('summary', {}, 'Fill from a product page (Amazon or any store site)'),
+        pasted,
+        h('div', { class: 'row' }, button('Read price', fill)),
+        read,
+      ),
       field('Price', price),
       h('div', { class: 'pair' }, field('Pack size', size), field('Unit', unit)),
       h('div', { class: 'pair' }, field('Sale price', sale), field('Sale ends', saleEnd)),

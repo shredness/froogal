@@ -1,9 +1,11 @@
 import { itemLabel, words } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
+import { amazonOrders, isAmazonOrders } from '../shared/amazon.ts';
 import { itemFromText, parseReceipts, sizeFromText, type ParsedReceipt } from '../shared/receipts.ts';
 import { UNITS, type Line, type StoreCode, type Unit } from '../shared/types.ts';
 import { button, check, field, h, money, openDialog, today, uid } from './dom.ts';
 import { pdfText } from './pdf.ts';
+import { zipText } from './zip.ts';
 import { dispatch, view } from './store.ts';
 
 // Bring in receipts the person already has: PDFs or a saved page from their
@@ -19,8 +21,16 @@ export function pageText(html: string): string {
   return doc.body?.textContent ?? '';
 }
 
+// Amazon's data request ZIP keeps order history here.
+const AMAZON_ORDERS = /(^|\/)Retail\.OrderHistory[^/]*\.csv$/i;
+
 async function fileText(f: File): Promise<string> {
   if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') return pdfText(f);
+  if (/\.zip$/i.test(f.name)) {
+    const csv = await zipText(f, AMAZON_ORDERS);
+    if (csv === undefined) throw new Error('No order history in this ZIP');
+    return csv;
+  }
   const t = await f.text();
   return /\.html?$/i.test(f.name) || /^\s*</.test(t) ? pageText(t) : t;
 }
@@ -44,6 +54,17 @@ export function importReceipt(redraw: () => void) {
   const keys = priceKeys(state.stores);
   if (!keys.length) return alert('Add your stores first, on the Stores tab.');
   const costco = keys.find((k) => /costco/i.test(keyLabel(state.stores, k)));
+  const amazon = keys.find((k) => /amazon|whole foods/i.test(keyLabel(state.stores, k)));
+  const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const since = h('input', { type: 'date', max: today(), value: yearAgo, onchange: () => rebuild() });
+  const sizedOnly = h('input', { type: 'checkbox', checked: true, onchange: () => rebuild() });
+  const amazonBox = h('div', { hidden: true },
+    h('p', { class: 'hint' }, 'Amazon order history lists everything you bought there, not only groceries.'),
+    h('div', { class: 'pair' }, field('Orders from', since), check('Only items with a pack size', sizedOnly)));
+  // Amazon order files, kept so the filters above can be changed after reading.
+  let amazonFiles: { name: string; text: string }[] = [];
+  let others: Found[] = [];
+  let amazonNote = '';
   const store = h('select', { value: costco ?? keys[0], onchange: () => show() },
     ...keys.map((k) => h('option', { value: k }, keyLabel(state.stores, k))));
   const text = h('textarea', { rows: 5, placeholder: 'Or paste receipt text here' });
@@ -55,28 +76,51 @@ export function importReceipt(redraw: () => void) {
     ({ from, parsed, date: h('input', { type: 'date', max: today(), value: parsed.date ?? '', 'aria-label': `Date of ${from}`, onchange: () => show() }) });
 
   const file = h('input', {
-    type: 'file', multiple: true, accept: '.pdf,.txt,.htm,.html,application/pdf,text/plain,text/html',
+    type: 'file', multiple: true, accept: '.pdf,.txt,.htm,.html,.csv,.zip,application/pdf,text/plain,text/html,text/csv,application/zip',
     onchange: () => void readFiles([...(file.files ?? [])]),
   });
 
   async function readFiles(files: File[]) {
     if (!files.length) return;
-    found = [];
+    others = [];
+    amazonFiles = [];
     const failed: string[] = [];
     for (const [n, f] of files.entries()) {
       status.textContent = `Reading ${n + 1} of ${files.length}…`;
       try {
-        const receipts = parseReceipts(await fileText(f));
-        found.push(...receipts.map((parsed, i) => found1(receipts.length > 1 ? `${f.name}, receipt ${i + 1}` : f.name, parsed)));
+        const t = await fileText(f);
+        if (isAmazonOrders(t)) {
+          amazonFiles.push({ name: f.name, text: t });
+          continue;
+        }
+        const receipts = parseReceipts(t);
+        others.push(...receipts.map((parsed, i) => found1(receipts.length > 1 ? `${f.name}, receipt ${i + 1}` : f.name, parsed)));
       } catch {
         failed.push(f.name);
       }
     }
     status.textContent = failed.length ? `Could not read ${failed.join(', ')}.` : '';
+    if (amazonFiles.length && amazon) store.value = amazon;
+    rebuild();
+  }
+
+  function rebuild() {
+    amazonBox.hidden = !amazonFiles.length;
+    amazonNote = '';
+    const fromAmazon = amazonFiles.flatMap((a) => {
+      const got = amazonOrders(a.text, { since: since.value || undefined, sizedOnly: sizedOnly.checked });
+      if (got.unsized) amazonNote += `${plural(got.unsized, 'line')} without a pack size left out. `;
+      return got.receipts.map((parsed) => found1(`Amazon order ${parsed.date ?? ''}`.trim(), parsed));
+    });
+    if (amazonFiles.length && !amazon) amazonNote += 'Add a store named Amazon (or Whole Foods) on the Stores tab, then choose it above. ';
+    found = [...others, ...fromAmazon];
     show();
   }
 
   function readPasted() {
+    amazonFiles = [];
+    amazonBox.hidden = true;
+    amazonNote = '';
     const receipts = parseReceipts(text.value);
     found = receipts.map((parsed, i) => found1(receipts.length > 1 ? `Pasted receipt ${i + 1}` : 'Pasted receipt', parsed));
     status.textContent = '';
@@ -88,6 +132,7 @@ export function importReceipt(redraw: () => void) {
     const products = found.reduce((n, r) => n + r.parsed.lines.length, 0);
     preview.replaceChildren(
       h('p', {}, found.length ? `${plural(found.length, 'receipt')}, ${plural(products, 'product')}.` : 'No receipts found.'),
+      amazonNote && h('p', { class: 'hint' }, amazonNote),
       ...found.map((r) => {
         const sum = r.parsed.lines.reduce((n, l) => n + l.amount - l.savings, 0);
         const parts: (Node | string | false)[] = [
@@ -109,7 +154,7 @@ export function importReceipt(redraw: () => void) {
             h('ul', { class: 'history' }, ...r.parsed.skipped.map((s) => h('li', {}, s))),
           ),
         ];
-        return h('details', { open: found.length === 1 || !r.date.value }, ...parts.filter((p): p is Node => !!p));
+        return h('details', { open: found.length === 1 || (!r.date.value && found.length < 20) }, ...parts.filter((p): p is Node => !!p));
       }),
     );
   }
@@ -131,9 +176,11 @@ export function importReceipt(redraw: () => void) {
   openDialog('Import receipts',
     h('p', { class: 'hint' },
       'Choose receipt PDFs from your store account (Costco: Orders & Purchases, then Warehouse), as many as you like, ',
-      'or a saved page, or paste the text. Files are read on this device. Froogal never signs in to your store.'),
+      'or a saved page, or paste the text. For Amazon, choose the ZIP (or its Retail.OrderHistory CSV) that Amazon emails after ',
+      'Account, Manage your data, Request your data, Your Orders. Files are read on this device. Froogal never signs in to your store.'),
     field('Store', store),
     field('Receipt files', file),
+    amazonBox,
     text,
     h('div', { class: 'row' }, button('Read pasted text', readPasted), button('Save receipts', () => void save(), 'pri')),
     status,
