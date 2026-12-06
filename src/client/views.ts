@@ -5,7 +5,7 @@ import type { Line, Plan, State, Store } from '../shared/types.ts';
 import { editItem, editLine } from './editors.ts';
 import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
 import { lookUpPrices, lookupRunning } from './lookup.ts';
-import { importReceipt, linkCodes } from './receipts.ts';
+import { importReceipt, receiptItems } from './receipts.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
 import { api, data, dispatch, forget, isRunner, sync, view } from './store.ts';
 
@@ -200,9 +200,9 @@ export function pricesView(): Node[] {
       button('Add item', () => editItem(undefined), 'pri'),
       h('button', { type: 'button', disabled: lookupRunning(), onclick: () => void lookUpPrices(redraw) },
         lookupRunning() ? 'Looking up…' : 'Look up prices'),
-      button('Import receipt', () => importReceipt(redraw)),
-      codes.length > 0 && button(waiting ? `${waiting} receipt product${waiting > 1 ? 's' : ''} to link` : 'Receipt products',
-        () => linkCodes(undefined, redraw), waiting ? 'warn' : ''),
+      button('Import receipts', () => importReceipt(redraw)),
+      codes.length > 0 && button(waiting ? `Receipt items (${waiting} to pair)` : 'Receipt items',
+        () => receiptItems(undefined, redraw), waiting ? 'warn' : ''),
       button('Import', () => picker.click()),
       button('Export', exportBook),
       picker,

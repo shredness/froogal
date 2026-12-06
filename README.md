@@ -59,14 +59,16 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 
 ## Prices from receipts
 
-Froogal never signs in to a store. You bring the receipt.
+Froogal never signs in to a store. You bring the receipts.
 
-1. On the **Prices** tab, press **Import receipt** and pick the store.
-2. Open the receipt in your own store account (Costco: **Orders & Purchases**, then **Warehouse**), select its text and paste it,
-   or save the page from your browser and choose the file. A paper receipt's text can be typed or pasted the same way.
-3. Check what it read, then **Save receipt**. The date comes from the receipt; fix it if it is wrong.
-4. The first time a product shows up, tie it to an item and its pack size (a size printed in the description is filled in for you).
-   Products you do not compare, such as bags, can be skipped. After that every receipt prices that item by itself.
+1. On the **Prices** tab, press **Import receipts** and pick the store.
+2. Choose the receipt PDFs from your store account (Costco: **Orders & Purchases**, then **Warehouse**), as many as you like at once.
+   A file holding several receipts is split into one per receipt. A saved web page or pasted text works too.
+   Files are read on this device; the PDF reader is part of Froogal and loads only when needed.
+3. Check what it read. Each receipt's date comes from the receipt; fix any marked **needs a date**. Then **Save receipts**.
+4. **Receipt items** lists every product the receipts named, with its price a pack. Pair one with a line on the shopping list
+   or an item in the price book whenever you like, and give its pack size (a size printed in the description is filled in).
+   Products you do not compare, such as bags, can be skipped. A paired product prices its item from every later receipt.
 
 A receipt price is the price per pack before instant savings; the savings count as a sale on that day only.
 An older receipt never replaces a newer price, so loading past receipts is safe. Each receipt is kept on the server,

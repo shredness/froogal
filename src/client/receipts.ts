@@ -1,13 +1,14 @@
-import { itemLabel } from '../shared/matching.ts';
-import { keyLabel, priceKeys } from '../shared/pricing.ts';
-import { codeOffer, parseReceipt, sizeFromText, type ParsedReceipt } from '../shared/receipts.ts';
-import { UNITS, type StoreCode, type Unit } from '../shared/types.ts';
-import { button, check, closeDialog, field, h, money, openDialog, today, uid } from './dom.ts';
+import { itemLabel, words } from '../shared/matching.ts';
+import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
+import { parseReceipts, sizeFromText, type ParsedReceipt } from '../shared/receipts.ts';
+import { UNITS, type Line, type StoreCode, type Unit } from '../shared/types.ts';
+import { button, check, field, h, money, openDialog, today, uid } from './dom.ts';
+import { pdfText } from './pdf.ts';
 import { dispatch, view } from './store.ts';
 
-// Bring in a receipt the person already has: text copied from the store's
-// receipts page, or that page saved from the browser. Froogal never signs in
-// to a store.
+// Bring in receipts the person already has: PDFs or a saved page from their
+// store account, or text copied from it. Froogal never signs in to a store,
+// and files are read on this device.
 
 /** A saved web page as plain text, one block per line. Nothing in it runs. */
 export function pageText(html: string): string {
@@ -18,164 +19,236 @@ export function pageText(html: string): string {
   return doc.body?.textContent ?? '';
 }
 
+async function fileText(f: File): Promise<string> {
+  if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') return pdfText(f);
+  const t = await f.text();
+  return /\.html?$/i.test(f.name) || /^\s*</.test(t) ? pageText(t) : t;
+}
+
 async function receiptId(priceKey: string, date: string, parsed: ParsedReceipt) {
   const bytes = new TextEncoder().encode(JSON.stringify([priceKey, date, parsed.lines]));
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const codesOf = (priceKey: string) => (view().codes ?? []).filter((c) => c.priceKey === priceKey);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+interface Found {
+  from: string;
+  parsed: ParsedReceipt;
+  date: HTMLInputElement;
+}
 
 export function importReceipt(redraw: () => void) {
   const state = view();
   const keys = priceKeys(state.stores);
   if (!keys.length) return alert('Add your stores first, on the Stores tab.');
   const costco = keys.find((k) => /costco/i.test(keyLabel(state.stores, k)));
-  const store = h('select', { value: costco ?? keys[0] }, ...keys.map((k) => h('option', { value: k }, keyLabel(state.stores, k))));
-  const date = h('input', { type: 'date', max: today() });
-  const text = h('textarea', { rows: 8, placeholder: 'Paste the receipt here' });
-  const file = h('input', {
-    type: 'file', accept: '.txt,.htm,.html,text/plain,text/html',
-    onchange: () => {
-      const f = file.files?.[0];
-      if (!f) return;
-      void f.text().then((t) => {
-        text.value = /\.html?$/i.test(f.name) || /^\s*</.test(t) ? pageText(t) : t;
-        read();
-      });
-    },
-  });
+  const store = h('select', { value: costco ?? keys[0], onchange: () => show() },
+    ...keys.map((k) => h('option', { value: k }, keyLabel(state.stores, k))));
+  const text = h('textarea', { rows: 5, placeholder: 'Or paste receipt text here' });
+  const status = h('p', { class: 'hint', role: 'status' });
   const preview = h('div', {});
-  let parsed: ParsedReceipt | null = null;
+  let found: Found[] = [];
 
-  function read() {
-    parsed = parseReceipt(text.value);
-    if (parsed.date && !date.value) date.value = parsed.date;
-    const codes = codesOf(store.value);
-    const sum = parsed.lines.reduce((n, l) => n + l.amount - l.savings, 0);
-    const parts: (Node | false)[] = [
-      !parsed.lines.length
-        ? h('p', { class: 'empty' }, 'No products found in that text.')
-        : h('ul', { class: 'history' }, ...parsed.lines.map((l) => {
-          const known = codes.find((c) => c.code === l.code);
-          const item = known?.itemId && state.items.find((i) => i.id === known.itemId);
-          return h('li', {},
-            h('span', {}, `${l.text}${l.qty > 1 ? ` ×${l.qty}` : ''}`,
-              ' ', h('span', { class: 'tag' }, known?.ignore ? 'skipped' : item ? itemLabel(item) : 'new')),
-            h('span', {}, money(l.amount - l.savings), l.savings > 0 ? ` (saved ${money(l.savings)})` : ''),
-          );
-        })),
-      parsed.lines.length > 0 && h('p', { class: 'hint' },
-        `${parsed.lines.length} products, ${money(sum)} before tax`,
-        parsed.total !== undefined ? `; the receipt's total is ${money(parsed.total)}.` : '.'),
-      parsed.skipped.length > 0 && h('details', {},
-        h('summary', {}, `${parsed.skipped.length} line${parsed.skipped.length > 1 ? 's' : ''} not understood`),
-        h('ul', { class: 'history' }, ...parsed.skipped.map((s) => h('li', {}, s))),
-      ),
-    ];
-    preview.replaceChildren(...parts.filter((p): p is Node => !!p));
+  const found1 = (from: string, parsed: ParsedReceipt): Found =>
+    ({ from, parsed, date: h('input', { type: 'date', max: today(), value: parsed.date ?? '', 'aria-label': `Date of ${from}`, onchange: () => show() }) });
+
+  const file = h('input', {
+    type: 'file', multiple: true, accept: '.pdf,.txt,.htm,.html,application/pdf,text/plain,text/html',
+    onchange: () => void readFiles([...(file.files ?? [])]),
+  });
+
+  async function readFiles(files: File[]) {
+    if (!files.length) return;
+    found = [];
+    const failed: string[] = [];
+    for (const [n, f] of files.entries()) {
+      status.textContent = `Reading ${n + 1} of ${files.length}…`;
+      try {
+        const receipts = parseReceipts(await fileText(f));
+        found.push(...receipts.map((parsed, i) => found1(receipts.length > 1 ? `${f.name}, receipt ${i + 1}` : f.name, parsed)));
+      } catch {
+        failed.push(f.name);
+      }
+    }
+    status.textContent = failed.length ? `Could not read ${failed.join(', ')}.` : '';
+    show();
+  }
+
+  function readPasted() {
+    const receipts = parseReceipts(text.value);
+    found = receipts.map((parsed, i) => found1(receipts.length > 1 ? `Pasted receipt ${i + 1}` : 'Pasted receipt', parsed));
+    status.textContent = '';
+    show();
+  }
+
+  function show() {
+    const codes = (view().codes ?? []).filter((c) => c.priceKey === store.value);
+    const products = found.reduce((n, r) => n + r.parsed.lines.length, 0);
+    preview.replaceChildren(
+      h('p', {}, found.length ? `${plural(found.length, 'receipt')}, ${plural(products, 'product')}.` : 'No receipts found.'),
+      ...found.map((r) => {
+        const sum = r.parsed.lines.reduce((n, l) => n + l.amount - l.savings, 0);
+        const parts: (Node | string | false)[] = [
+          h('summary', {}, `${r.from} · ${r.date.value || 'no date'} · ${plural(r.parsed.lines.length, 'product')} · ${money(sum)}`,
+            !r.date.value && ' ', !r.date.value && h('span', { class: 'tag warn' }, 'needs a date')),
+          field('Receipt date', r.date),
+          r.parsed.total !== undefined && h('p', { class: 'hint' }, `The receipt's total is ${money(r.parsed.total)}, tax included.`),
+          h('ul', { class: 'history' }, ...r.parsed.lines.map((l) => {
+            const known = codes.find((c) => c.code === l.code);
+            const item = known?.itemId && view().items.find((i) => i.id === known.itemId);
+            return h('li', {},
+              h('span', {}, `${l.text}${l.qty > 1 ? ` ×${l.qty}` : ''}`, ' ',
+                h('span', { class: 'tag' }, known?.ignore ? 'skipped' : item ? itemLabel(item) : known ? 'not paired' : 'new')),
+              h('span', {}, money(l.amount - l.savings), l.savings > 0 ? ` (saved ${money(l.savings)})` : ''),
+            );
+          })),
+          r.parsed.skipped.length > 0 && h('details', {},
+            h('summary', {}, `${r.parsed.skipped.length} line${r.parsed.skipped.length > 1 ? 's' : ''} not understood`),
+            h('ul', { class: 'history' }, ...r.parsed.skipped.map((s) => h('li', {}, s))),
+          ),
+        ];
+        return h('details', { open: found.length === 1 || !r.date.value }, ...parts.filter((p): p is Node => !!p));
+      }),
+    );
   }
 
   async function save() {
-    if (!parsed) read();
-    if (!parsed!.lines.length) return;
-    if (!date.value) return alert('Enter the date on the receipt.');
-    if (date.value > today()) return alert('That date is in the future.');
-    const id = await receiptId(store.value, date.value, parsed!);
-    dispatch({ type: 'addReceipt', receiptId: id, priceKey: store.value, date: date.value, lines: parsed!.lines });
-    closeDialog();
-    const waiting = codesOf(store.value).filter((c) => !c.itemId && !c.ignore).length;
+    if (!found.length && text.value.trim()) readPasted();
+    const ready = found.filter((r) => r.parsed.lines.length && r.date.value && r.date.value <= today());
+    const left = found.length - ready.length;
+    if (!ready.length) return alert(found.length ? 'Each receipt needs its date.' : 'Choose receipt files or paste a receipt first.');
+    if (left && !confirm(`${left} receipt${left > 1 ? 's have' : ' has'} no date or no products and will be left out. Save the rest?`)) return;
+    for (const r of ready) {
+      const id = await receiptId(store.value, r.date.value, r.parsed);
+      dispatch({ type: 'addReceipt', receiptId: id, priceKey: store.value, date: r.date.value, lines: r.parsed.lines });
+    }
     redraw();
-    if (waiting) linkCodes(store.value, redraw);
+    receiptItems(store.value, redraw);
   }
 
-  openDialog('Import a receipt',
+  openDialog('Import receipts',
     h('p', { class: 'hint' },
-      'Open the receipt in your store account (Costco: Orders & Purchases, then Warehouse), select its text and copy it here, ',
-      'or save the page from your browser and choose the file. Froogal never signs in to your store.'),
-    h('div', { class: 'pair' }, field('Store', store), field('Receipt date', date)),
+      'Choose receipt PDFs from your store account (Costco: Orders & Purchases, then Warehouse), as many as you like, ',
+      'or a saved page, or paste the text. Files are read on this device. Froogal never signs in to your store.'),
+    field('Store', store),
+    field('Receipt files', file),
     text,
-    field('Or a saved page', file),
-    h('div', { class: 'row' }, button('Read receipt', read), button('Save receipt', () => void save(), 'pri')),
+    h('div', { class: 'row' }, button('Read pasted text', readPasted), button('Save receipts', () => void save(), 'pri')),
+    status,
     preview,
   );
 }
 
-/** Products from receipts that are not tied to an item yet, and those that are. */
-export function linkCodes(priceKey: string | undefined, redraw: () => void) {
+// ---- items from receipts ----
+
+const perPack = (c: StoreCode) => c.last.sale ?? c.last.price;
+
+/** Shopping-list lines most like a receipt product, best first. */
+function likelyLines(code: StoreCode, lines: Line[]): Line[] {
+  const mine = new Set(words(code.text));
+  const score = (l: Line) => words(l.text).filter((w) => mine.has(w)).length;
+  return lines.filter((l) => !l.done && score(l) > 0).sort((a, b) => score(b) - score(a));
+}
+
+/** Every product the receipts named, with its price. Pairing each with an item is optional and can wait. */
+export function receiptItems(priceKey: string | undefined, redraw: () => void) {
   const state = view();
-  const codes = (state.codes ?? []).filter((c) => !priceKey || c.priceKey === priceKey);
-  const open = codes.filter((c) => !c.itemId && !c.ignore).sort((a, b) => b.receipts - a.receipts || a.text.localeCompare(b.text));
-  const done = codes.filter((c) => c.itemId || c.ignore).sort((a, b) => a.text.localeCompare(b.text));
-  const rowOf = (c: StoreCode) => {
-    const item = c.itemId && state.items.find((i) => i.id === c.itemId);
-    return h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => linkOne(c, redraw) },
-      h('b', {}, c.text),
-      h('span', {}, [
-        keyLabel(state.stores, c.priceKey),
-        /^\d+$/.test(c.code) ? `#${c.code}` : '',
-        `${money(c.last.sale ?? c.last.price)} on ${c.last.date}`,
-        c.receipts > 1 ? `on ${c.receipts} receipts` : '',
-        c.ignore ? 'skipped' : item ? `${itemLabel(item)}${c.size ? `, ${c.size} ${c.unit}` : ''}` : '',
-      ].filter(Boolean).join(' · ')),
-    ));
-  };
-  openDialog('Receipt products',
-    h('p', { class: 'hint' }, 'Tie each product to an item and its pack size once. Every later receipt then prices that item by itself.'),
-    open.length ? h('ul', { class: 'cards' }, ...open.map(rowOf)) : h('p', { class: 'empty' }, 'Nothing waiting.'),
-    done.length > 0 && h('details', {}, h('summary', {}, `${done.length} already linked or skipped`), h('ul', { class: 'cards' }, ...done.map(rowOf))),
+  const codes = (state.codes ?? []).filter((c) => !priceKey || c.priceKey === priceKey)
+    .sort((a, b) => Number(!!a.ignore) - Number(!!b.ignore) || b.last.date.localeCompare(a.last.date) || a.text.localeCompare(b.text));
+  const unpaired = codes.filter((c) => !c.itemId && !c.ignore).length;
+  openDialog('Items from receipts',
+    h('p', { class: 'hint' },
+      unpaired ? `${unpaired} not paired yet. ` : '',
+      'Pair an item with your shopping list or price book whenever you like; its receipt price then counts in the split.'),
+    !codes.length ? h('p', { class: 'empty' }, 'No receipts yet.') : h('ul', { class: 'cards' }, ...codes.map((c) => {
+      const item = c.itemId ? state.items.find((i) => i.id === c.itemId) : undefined;
+      const offer = item?.offers[c.priceKey];
+      const p = offer && priceOn(offer, today());
+      return h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => pair(c, redraw) },
+        h('b', {}, c.text, ' ', h('span', { class: c.ignore || item ? 'tag' : 'tag warn' }, c.ignore ? 'skipped' : item ? itemLabel(item) : 'pair')),
+        h('span', {}, [
+          `${money(perPack(c))} a pack`,
+          c.last.sale !== undefined ? `${money(c.last.price)} before savings` : '',
+          c.last.date,
+          keyLabel(state.stores, c.priceKey),
+          c.receipts > 1 ? `on ${c.receipts} receipts` : '',
+          p && p.unitPrice !== undefined ? `${money(p.unitPrice)}/${p.baseUnit}` : '',
+        ].filter(Boolean).join(' · ')),
+      ));
+    })),
   );
 }
 
-function linkOne(code: StoreCode, redraw: () => void) {
+function pair(code: StoreCode, redraw: () => void) {
   const state = view();
-  const back = () => { redraw(); linkCodes(code.priceKey, redraw); };
+  const back = () => { redraw(); receiptItems(code.priceKey, redraw); };
   const guess = sizeFromText(code.text);
+  const listId = state.list.id;
+  const open = state.list.status === 'done' ? [] : state.list.lines.filter((l) => !l.done);
+  const likely = likelyLines(code, open);
+  const rest = open.filter((l) => !likely.includes(l));
   const items = [...state.items].sort((a, b) => itemLabel(a).localeCompare(itemLabel(b)));
-  const NEW = '__new';
-  const pick = h('select', { value: code.itemId ?? '' },
-    h('option', { value: '' }, 'Choose an item…'),
-    h('option', { value: NEW }, 'New item named from the receipt'),
-    ...items.map((i) => h('option', { value: i.id }, itemLabel(i))),
+  const itemOf = (l: Line) => state.items.find((i) => i.id === (l.itemId ?? l.plan?.itemId));
+  const lineOption = (l: Line) => {
+    const it = itemOf(l);
+    return h('option', { value: `line:${l.id}` }, it ? `${l.text} (${itemLabel(it)})` : `${l.text} (new item)`);
+  };
+  const start = code.itemId ? `item:${code.itemId}` : likely[0] ? `line:${likely[0].id}` : '';
+
+  const pick = h('select', { value: start },
+    h('option', { value: '' }, 'Choose…'),
+    open.length > 0 && h('optgroup', { label: 'On the shopping list' }, ...likely.map(lineOption), ...rest.map(lineOption)),
+    items.length > 0 && h('optgroup', { label: 'Price book' }, ...items.map((i) => h('option', { value: `item:${i.id}` }, itemLabel(i)))),
+    h('option', { value: 'new' }, 'New item named from the receipt'),
   );
   const size = h('input', { type: 'number', step: 'any', min: 0, max: 100000, inputmode: 'decimal', required: true, value: code.size ?? guess?.size ?? '' });
   const unit = h('select', { value: code.unit ?? guess?.unit ?? 'oz' }, ...UNITS.map((u) => h('option', { value: u }, u)));
   const perishable = h('input', { type: 'checkbox' });
-  const preview = codeOffer({ ...code, itemId: 'x', size: 1, unit: 'ct' });
+
+  const newItem = (product: string) => {
+    const id = uid();
+    dispatch({ type: 'putItem', item: { id, brand: '', product: product.slice(0, 80), variant: '', aliases: '', perishable: perishable.checked, genericOk: true } });
+    return id;
+  };
 
   openDialog(code.text,
     h('p', { class: 'hint' }, `${keyLabel(state.stores, code.priceKey)} · ${money(code.last.price)} a pack`,
-      preview?.sale !== undefined ? `, ${money(preview.sale)} with savings` : '', ` on ${code.last.date}`),
+      code.last.sale !== undefined ? `, ${money(code.last.sale)} with savings` : '', ` on ${code.last.date}`),
     h('form', {
       onsubmit: (e: Event) => {
         e.preventDefault();
         if (!pick.value || !(Number(size.value) > 0)) return;
-        let itemId = pick.value;
-        if (itemId === NEW) {
-          itemId = uid();
-          dispatch({
-            type: 'putItem',
-            item: { id: itemId, brand: '', product: code.text.slice(0, 80), variant: '', aliases: '', perishable: perishable.checked, genericOk: true },
-          });
+        let itemId: string;
+        if (pick.value === 'new') itemId = newItem(code.text);
+        else if (pick.value.startsWith('item:')) itemId = pick.value.slice(5);
+        else {
+          const line = state.list.lines.find((l) => l.id === pick.value.slice(5));
+          if (!line) return;
+          itemId = itemOf(line)?.id ?? newItem(line.text);
+          // The list line now means this item, so the split uses the receipt price.
+          if (line.itemId !== itemId) dispatch({ type: 'pickItem', listId, lineId: line.id, itemId, date: today() });
         }
         dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { itemId, size: Number(size.value), unit: unit.value as Unit } });
         back();
       },
     },
-      field('Item', pick),
+      field('Pair with', pick),
       check('Perishable (for a new item)', perishable),
       h('div', { class: 'pair' }, field('Pack size', size), field('Unit', unit)),
-      h('p', { class: 'hint' }, 'For meat and other packs priced by weight, use a typical pack size.'),
+      h('p', { class: 'hint' }, 'The pack size makes the price comparable by unit. For meat and other packs priced by weight, use a typical pack.'),
       h('div', { class: 'row' },
-        h('button', { class: 'pri' }, 'Link'),
+        h('button', { class: 'pri' }, 'Pair'),
         !code.ignore && button('Not something we compare', () => {
           dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { ignore: true } });
           back();
         }),
-        (code.itemId || code.ignore) && button('Unlink', () => {
+        (code.itemId || code.ignore) && button('Unpair', () => {
           dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: null });
           back();
         }),
+        button('Later', back),
       ),
     ),
   );

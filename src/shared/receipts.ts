@@ -36,10 +36,15 @@ const NOT_A_PRODUCT =
 // An amount at the end of a line: "8.99", "$8.99", "3.00-", "-3.00", then optional tax flags.
 const AMOUNT_AT_END = /(-?)\$?(\d{1,5}\.\d{2})(-?)(?:\s+[A-Z*]{1,2})?$/;
 
+/** The receipt's grand total, not a subtotal, tax or savings total. */
+const isTotal = (rest: string) => /\bTOTAL\b/i.test(rest) && !/SUB ?TOTAL|SAV|TAX|ITEMS/i.test(rest);
+
 const QTY_LINE = /^(\d{1,2})\s*@\s*\$?(\d{1,5}\.\d{2})/;
 
 /** Text read from a receipt, as an id that stays the same each time it is printed. */
 export const codeFromText = (text: string) => text.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+const DATE = /\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/;
 
 function readDate(text: string): string | undefined {
   for (const m of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g)) {
@@ -85,7 +90,7 @@ export function parseReceipt(text: string): ParsedReceipt {
     let rest = line.slice(0, m.index).trim();
 
     if (NOT_A_PRODUCT.test(rest)) {
-      if (/\bTOTAL\b/i.test(rest) && !/SUB ?TOTAL|SAV/i.test(rest) && !negative) out.total = amount;
+      if (isTotal(rest) && !negative) out.total = amount;
       continue;
     }
     // A summary of savings already taken off the products above.
@@ -180,4 +185,56 @@ export function applyCodeOffer(state: State, code: StoreCode): { itemId: string;
   if (now && now.seen > offer.seen) return null;
   item.offers[code.priceKey] = offer;
   return { itemId: item.id, priceKey: code.priceKey };
+}
+
+/** What a line is, for telling receipts apart. */
+function kind(line: string): 'product' | 'total' | 'other' {
+  const m = AMOUNT_AT_END.exec(line);
+  if (!m) return 'other';
+  const rest = line.slice(0, m.index).trim();
+  if (NOT_A_PRODUCT.test(rest)) return isTotal(rest) && m[1] !== '-' && m[3] !== '-' ? 'total' : 'other';
+  if (m[1] === '-' || m[3] === '-' || /SAVINGS|SAVED|DISCOUNT|COUPON/i.test(rest)) return 'other';
+  return /[A-Za-z]{2}/.test(rest) ? 'product' : 'other';
+}
+
+/**
+ * Split text holding several receipts (several pages, or a long saved page)
+ * into one per receipt. Each receipt ends at its total. Its date may be printed
+ * above its products (as on a store's website) or below its total (as on
+ * paper); the first receipt shows which, and the rest are read the same way.
+ */
+export function splitReceipts(text: string): { text: string; date?: string }[] {
+  const lines = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const kinds = lines.map(kind);
+  const totals = kinds.flatMap((k, i) => (k === 'total' ? [i] : []));
+  // Each receipt runs from just after the previous total to its own total.
+  const parts: { start: number; end: number; first: number }[] = [];
+  let start = 0;
+  for (const t of totals) {
+    const first = kinds.findIndex((k, i) => i >= start && i < t && k === 'product');
+    if (first === -1) continue; // a second total line for the same receipt
+    parts.push({ start, end: t, first });
+    start = t + 1;
+  }
+  if (parts.length <= 1) return [{ text, date: readDate(text) }];
+  parts[parts.length - 1]!.end = lines.length - 1;
+
+  const datesIn = (from: number, to: number) =>
+    lines.slice(Math.max(0, from), Math.max(0, to)).flatMap((l) => (DATE.test(l) ? [readDate(l)!] : [])).filter(Boolean);
+  const onTop = datesIn(0, parts[0]!.first).length > 0;
+  return parts.map((p, i) => {
+    const next = parts[i + 1];
+    const body = lines.slice(p.start, (next ? next.start : lines.length));
+    const myTotal = totals.find((t) => t >= p.first) ?? p.end;
+    const above = datesIn(p.start, p.first).at(-1);
+    // Below its total, before the next receipt's products: the first date there.
+    const below = datesIn(myTotal + 1, next ? next.first : lines.length)[0];
+    const date = (onTop ? above ?? below : below ?? above) ?? datesIn(p.first, myTotal)[0];
+    return { text: body.join('\n'), date };
+  });
+}
+
+/** Every receipt in the text, each read on its own. */
+export function parseReceipts(text: string): ParsedReceipt[] {
+  return splitReceipts(text).map((r) => ({ ...parseReceipt(r.text), date: r.date ?? undefined }));
 }

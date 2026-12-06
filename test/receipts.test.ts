@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/server/db.ts';
 import { applyOp, isOp, type Action, type Op } from '../src/shared/ops.ts';
-import { parseReceipt, sizeFromText } from '../src/shared/receipts.ts';
+import { linesFromItems } from '../src/client/pdf.ts';
+import { parseReceipt, parseReceipts, sizeFromText } from '../src/shared/receipts.ts';
 import { allowed } from '../src/shared/roles.ts';
 import { emptyState, type State } from '../src/shared/types.ts';
 
@@ -62,6 +63,35 @@ describe('reading a receipt', () => {
     const r = parseReceipt('E 1234567 KS ORG EGGS 8.99 N\n345678 /9999999 2.00-');
     expect(r.lines[0]!.savings).toBe(0);
     expect(r.skipped).toEqual(['345678 /9999999 2.00-']);
+  });
+
+  it('splits receipts dated above their products', () => {
+    const two = `Costco 11/02/2026\nE 1234567 KS ORG EGGS 8.99 N\nTOTAL 8.99\nVISA 8.99\nCostco 11/20/2026\n765432 KS BATH TISSUE 24.99 Y\n345678 /765432 5.00-\nSUBTOTAL 19.99\nTAX 1.30\n**** TOTAL 21.29`;
+    const r = parseReceipts(two);
+    expect(r.map((x) => [x.date, x.lines.map((l) => l.code), x.total])).toEqual([
+      ['2026-11-02', ['1234567'], 8.99],
+      ['2026-11-20', ['765432'], 21.29],
+    ]);
+    expect(r[1]!.lines[0]!.savings).toBe(5);
+  });
+
+  it('splits receipts dated below their totals, as on paper', () => {
+    const two = `${COSTCO}\nWAREHOUSE 123\nE 1112223 GREEK YOGURT 48OZ 7.49 N\nTOTAL TAX 0.00\n**** TOTAL 7.49\n12/05/2026 10:01`;
+    const r = parseReceipts(two);
+    expect(r.map((x) => [x.date, x.lines.length, x.total])).toEqual([['2026-12-03', 3, 51.77], ['2026-12-05', 1, 7.49]]);
+  });
+
+  it('keeps one receipt whole', () => {
+    expect(parseReceipts(COSTCO)).toHaveLength(1);
+    expect(parseReceipts(COSTCO)[0]!.lines).toHaveLength(3);
+  });
+
+  it('rebuilds lines from a PDF page', () => {
+    const at = (str: string, x: number, y: number, width = str.length * 5) => ({ str, transform: [1, 0, 0, 10, x, y], width, height: 10 });
+    expect(linesFromItems([
+      at('8.99', 200, 700), at('E', 10, 700), at('1234567', 30, 701), at('KS ORG', 80, 700, 30), at('EGGS', 110, 700),
+      at('TOTAL', 10, 680), at('8.99', 200, 680),
+    ])).toEqual(['E 1234567 KS ORGEGGS 8.99', 'TOTAL 8.99']);
   });
 
   it('reads pack sizes printed in descriptions', () => {
