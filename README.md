@@ -78,9 +78,13 @@ A receipt price is the price per pack before instant savings; the savings count 
 
 Amazon has no receipt PDFs to save, but it will send your order history. On amazon.com go to **Account**, **Manage your data**,
 **Request your data**, choose **Your Orders**, and confirm the email. Amazon emails a link when the file is ready (usually hours).
-Add a store named **Amazon** on the Stores tab, then choose the ZIP (or the `Retail.OrderHistory.1.csv` inside it) in
-**Import receipts**. Each order becomes one receipt and the ASIN is the product code. By default only the last year and only
-items whose title prints a pack size are read, which leaves out most things that are not groceries. Whole Foods in-store
+Add a store named **Amazon** on the Stores tab, then choose the ZIP (or the `Order History.csv` inside it, called
+`Retail.OrderHistory.1.csv` in older ZIPs) in **Import receipts**. Each order becomes one receipt and the ASIN is the product
+code. By default only the last year, only Amazon's Grocery department and only items whose title gives a pack size are read;
+cancelled and undelivered lines and orders in another currency are always left out. The pack size is read from the title
+("1.4 Ounce, 12 Count" is 16.8 oz, "One Medium" is 1 ct) and written at the end of the short name. Loose produce with no size
+in its title ("Red Onion") is left out while **Only items with a pack size** is ticked. To see buying patterns over years,
+set **Orders from** further back: old receipts never replace a newer price. Whole Foods in-store
 purchases are not in this file.
 
 For a current price, open the product page in your own browser, select all, copy, and paste it into **Fill from a product page**
