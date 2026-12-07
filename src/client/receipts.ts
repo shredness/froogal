@@ -21,8 +21,9 @@ export function pageText(html: string): string {
   return doc.body?.textContent ?? '';
 }
 
-// Amazon's data request ZIP keeps order history here.
-const AMAZON_ORDERS = /(^|\/)Retail\.OrderHistory[^/]*\.csv$/i;
+// Amazon's data request ZIP keeps order history in "Your Amazon Orders/Order History.csv"
+// (older ZIPs: Retail.OrderHistory.1.csv).
+const AMAZON_ORDERS = /(^|\/)(Retail\.OrderHistory[^/]*|Order History[^/]*)\.csv$/i;
 
 async function fileText(f: File): Promise<string> {
   if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') return pdfText(f);
@@ -58,9 +59,10 @@ export function importReceipt(redraw: () => void) {
   const yearAgo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
   const since = h('input', { type: 'date', max: today(), value: yearAgo, onchange: () => rebuild() });
   const sizedOnly = h('input', { type: 'checkbox', checked: true, onchange: () => rebuild() });
+  const groceryOnly = h('input', { type: 'checkbox', checked: true, onchange: () => rebuild() });
   const amazonBox = h('div', { hidden: true },
     h('p', { class: 'hint' }, 'Amazon order history lists everything you bought there, not only groceries.'),
-    h('div', { class: 'pair' }, field('Orders from', since), check('Only items with a pack size', sizedOnly)));
+    h('div', { class: 'pair' }, field('Orders from', since), check('Only groceries', groceryOnly), check('Only items with a pack size', sizedOnly)));
   // Amazon order files, kept so the filters above can be changed after reading.
   let amazonFiles: { name: string; text: string }[] = [];
   let others: Found[] = [];
@@ -108,8 +110,14 @@ export function importReceipt(redraw: () => void) {
     amazonBox.hidden = !amazonFiles.length;
     amazonNote = '';
     const fromAmazon = amazonFiles.flatMap((a) => {
-      const got = amazonOrders(a.text, { since: since.value || undefined, sizedOnly: sizedOnly.checked });
-      if (got.unsized) amazonNote += `${plural(got.unsized, 'line')} without a pack size left out. `;
+      const got = amazonOrders(a.text, { since: since.value || undefined, sizedOnly: sizedOnly.checked, groceryOnly: groceryOnly.checked });
+      const left = [
+        got.notGrocery && `${plural(got.notGrocery, 'line')} outside Grocery`,
+        got.unsized && `${plural(got.unsized, 'line')} without a pack size`,
+        got.notDelivered && `${plural(got.notDelivered, 'line')} cancelled or not delivered`,
+        got.otherCurrency && `${plural(got.otherCurrency, 'line')} in another currency`,
+      ].filter(Boolean);
+      if (left.length) amazonNote += `Left out: ${left.join(', ')}. `;
       return got.receipts.map((parsed) => found1(`Amazon order ${parsed.date ?? ''}`.trim(), parsed));
     });
     if (amazonFiles.length && !amazon) amazonNote += 'Add a store named Amazon (or Whole Foods) on the Stores tab, then choose it above. ';
@@ -176,7 +184,7 @@ export function importReceipt(redraw: () => void) {
   openDialog('Import receipts',
     h('p', { class: 'hint' },
       'Choose receipt PDFs from your store account (Costco: Orders & Purchases, then Warehouse), as many as you like, ',
-      'or a saved page, or paste the text. For Amazon, choose the ZIP (or its Retail.OrderHistory CSV) that Amazon emails after ',
+      'or a saved page, or paste the text. For Amazon, choose the ZIP (or the Order History CSV in it) that Amazon emails after ',
       'Account, Manage your data, Request your data, Your Orders. Files are read on this device. Froogal never signs in to your store.'),
     field('Store', store),
     field('Receipt files', file),
