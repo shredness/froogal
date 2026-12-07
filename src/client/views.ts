@@ -6,6 +6,8 @@ import { editItem, editLine } from './editors.ts';
 import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
 import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { importReceipt, receiptItems } from './receipts.ts';
+import { staplesDialog } from './staples.ts';
+import { compareDialog } from './compare.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
 import { api, data, dispatch, forget, isRunner, sync, view } from './store.ts';
 
@@ -86,6 +88,7 @@ export function listView(): Node[] {
     if (!list.ready) actions.push(button('Ready for the run', () => dispatch({ type: 'setReady', listId, ready: true }), runner ? '' : 'pri'));
     else actions.push(button('Not ready yet', () => dispatch({ type: 'setReady', listId, ready: false })));
   }
+  if (list.status === 'open' && (state.codes?.length ?? 0) > 0) actions.push(button('Staples', () => staplesDialog(redraw)));
   if (!runner) {
     // A coordinator builds the list; the rest is the runner's.
   } else if (list.status === 'final' || list.status === 'shopping') {
@@ -201,6 +204,7 @@ export function pricesView(): Node[] {
       h('button', { type: 'button', disabled: lookupRunning(), onclick: () => void lookUpPrices(redraw) },
         lookupRunning() ? 'Looking up…' : 'Look up prices'),
       button('Import receipts', () => importReceipt(redraw)),
+      (state.codes?.length ?? 0) > 0 && button('Compare what you buy', () => compareDialog(redraw)),
       codes.length > 0 && button(waiting ? `Receipt items (${waiting} new)` : 'Receipt items',
         () => receiptItems(undefined, redraw), waiting ? 'warn' : ''),
       button('Import', () => picker.click()),

@@ -208,7 +208,7 @@ function likelyLines(code: StoreCode, lines: Line[]): Line[] {
 }
 
 /** Make a price-book item from a receipt product and pair them, with the pack size the description prints. */
-function createItem(code: StoreCode, perishable = false) {
+export function createItem(code: StoreCode, perishable = false) {
   const id = uid();
   dispatch({ type: 'putItem', item: { id, ...itemFromText(code.text), variant: '', aliases: '', perishable, genericOk: true } });
   const size = code.size && code.unit ? { size: code.size, unit: code.unit } : sizeFromText(code.text);

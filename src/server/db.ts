@@ -325,6 +325,13 @@ export function openDb(dir: string) {
       }
     },
 
+    /** Every receipt brought in, oldest first, for reading what the family buys again and again. */
+    allPurchases(): { priceKey: string; date: string; lines: ReceiptLine[] }[] {
+      return (db.prepare('SELECT price_key, date, lines FROM purchases ORDER BY date').all() as unknown as
+        { price_key: string; date: string; lines: string }[])
+        .map((r) => ({ priceKey: r.price_key, date: r.date, lines: JSON.parse(r.lines) as ReceiptLine[] }));
+    },
+
     /** Receipts brought in for one price list, newest first. */
     purchases(priceKey: string): { id: string; date: string; lines: ReceiptLine[] }[] {
       return (db.prepare('SELECT id, date, lines FROM purchases WHERE price_key = ? ORDER BY date DESC').all(priceKey) as unknown as

@@ -203,6 +203,7 @@ describe('the server keeps receipts', () => {
     run([op(receipt('2026-12-03', 17.98), 4)]); // brought in again
     run([op(receipt('2026-12-06', 19.98), 5)]);
     expect(db.purchases('costco').map((p) => p.date)).toEqual(['2026-12-06', '2026-12-03']);
+    expect(db.allPurchases().map((p) => [p.priceKey, p.date])).toEqual([['costco', '2026-12-03'], ['costco', '2026-12-06']]);
     expect(db.priceHistory('eggs', 'costco').map((p) => [p.offer.price, p.offer.seen, p.by])).toEqual([
       [9.99, '2026-12-06', 'Runner'],
       [8.99, '2026-12-03', 'Runner'],
