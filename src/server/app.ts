@@ -155,6 +155,8 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
       return send(res, 200, { prices: db.priceHistory(itemId, priceKey) });
     }
 
+    if (path === '/api/purchases') return send(res, 200, { purchases: db.allPurchases() });
+
     if (path === '/api/invite') {
       if (!member.owner) throw new HttpError(403, 'Only the owner can invite');
       let invite;

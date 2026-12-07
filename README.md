@@ -93,6 +93,14 @@ size from them. This works for other stores' product pages too. Froogal itself n
 An older receipt never replaces a newer price, so loading past receipts is safe. Each receipt is kept on the server,
 once even if it is brought in twice, for spotting what the family buys again and again.
 
+## Staples
+
+**Staples** on the List tab reads every receipt brought in (Costco, Amazon order history, any store) and lists what was
+bought on three or more days, typically no more than six months apart, with how often and when it is next likely needed.
+Products paired with the same price-book item count together across stores, and orders a few days apart count as one.
+Ones that look due and are not on the list are ticked; **Add ticked to the list** adds them. Nothing is added on its own.
+Anything not bought for three of its usual gaps (or a year) moves under **No longer bought**.
+
 ## Prices from online sources
 
 On the **Prices** tab, press **Look up prices** on a computer or phone with internet (the server itself has none).
