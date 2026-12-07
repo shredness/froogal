@@ -7,6 +7,7 @@ import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid }
 import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { importReceipt, receiptItems } from './receipts.ts';
 import { staplesDialog } from './staples.ts';
+import { compareDialog } from './compare.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
 import { api, data, dispatch, forget, isRunner, sync, view } from './store.ts';
 
@@ -203,6 +204,7 @@ export function pricesView(): Node[] {
       h('button', { type: 'button', disabled: lookupRunning(), onclick: () => void lookUpPrices(redraw) },
         lookupRunning() ? 'Looking up…' : 'Look up prices'),
       button('Import receipts', () => importReceipt(redraw)),
+      (state.codes?.length ?? 0) > 0 && button('Compare what you buy', () => compareDialog(redraw)),
       codes.length > 0 && button(waiting ? `Receipt items (${waiting} new)` : 'Receipt items',
         () => receiptItems(undefined, redraw), waiting ? 'warn' : ''),
       button('Import', () => picker.click()),

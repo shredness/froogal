@@ -101,6 +101,14 @@ Products paired with the same price-book item count together across stores, and 
 Ones that look due and are not on the list are ticked; **Add ticked to the list** adds them. Nothing is added on its own.
 Anything not bought for three of its usual gaps (or a year) moves under **No longer bought**.
 
+## Compare what you buy
+
+**Compare what you buy** on the Prices tab lists every product your receipts name, priced per ounce (or fl oz, or each) at
+every store Froogal has a price for: receipt prices, saved prices and looked-up ones. Products paired with the same item
+compare exactly. An unpaired product gets "maybe" prices from other stores' products with at least two name words in common
+and the same kind of unit (Amazon often writes milk in oz, so oz and fl oz count as alike here). **Same product** pairs them,
+so the split uses both prices from then on. Filters: **Cheaper elsewhere** (biggest saving first), **Staples**, **All**.
+
 ## Prices from online sources
 
 On the **Prices** tab, press **Look up prices** on a computer or phone with internet (the server itself has none).
