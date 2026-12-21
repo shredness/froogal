@@ -14,6 +14,8 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
 h1, h2, h3 { line-height: 1.15; margin: 0 0 4px; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand .mark { width: 28px; height: 28px; flex: none; }
 h1 { font-size: 24px; }
 h2 { font-size: 20px; margin-top: 18px; }
 h3 { font-size: 16px; margin-top: 18px; }
