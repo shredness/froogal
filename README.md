@@ -25,6 +25,8 @@ npm test
 npm run build        # type check and build; then `npm start` serves it on :8080
 ```
 
+When you change the app icon, give the PNG files new names in `public/`, `index.html` and the manifest. Chrome on Android ignores a new picture at an old address.
+
 ## Deploy
 
 Pushing to `main` builds `ghcr.io/shredness/froogal`. Pull the new image with your container manager.
