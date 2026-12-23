@@ -161,3 +161,8 @@ What it does:
 The fetcher can load store sign-in details for source adapters that need them, but none ships yet: Costco's and Stop & Shop's terms both forbid automated access to their sites.
 If one is added, its details are read only on the computer running the fetcher, from a secret file named by `NAME_FILE` (preferred; keep it `chmod 600`) or the `NAME` environment variable.
 They never go in the sources file (it refuses them), the repository, the price book or the container, and they are blanked out of everything the fetcher prints.
+
+## License
+
+[MIT](LICENSE): free to use, change and share, with the copyright notice kept. Price and store data keep their own licenses
+(Open Prices and OpenStreetMap: Open Database License).
