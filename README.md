@@ -2,6 +2,10 @@
 
 Family grocery list that splits items between local stores by unit price.
 
+The family adds to one shared list. Froogal compares each item across your stores using prices you bring in (receipts,
+Amazon order history, a pasted product page, an open price database, or typed by hand) and shows what to buy where.
+It runs in the browser, installs to a phone's home screen and keeps working in the store without a signal.
+
 ## Rules it follows
 
 - A named brand is matched only to that brand. A generic name may go to any brand you have approved.
@@ -10,6 +14,7 @@ Family grocery list that splits items between local stores by unit price.
 - Sale prices count through their end date. Digital coupons count only once marked clipped.
 - Savings are the winning pack quantity priced against the next-cheapest store.
 - A size typed on a line ("yogurt 32oz", "1 gal milk") is ignored when matching, so it never sends the line to "Needs a look".
+- Optional, on the **Stores** tab: a limit on how many stops a trip has.
 - Optional, on the **Stores** tab: a stop that saves less than a set amount is dropped, and its items go to the next-cheapest stop you are visiting anyway. A store that is the only place to buy something is always kept.
 - Optional, on the **Stores** tab: a perishable pack much bigger than the smallest pack on offer is judged by its full price, so a warehouse pack you will not finish does not beat a normal size.
 
@@ -19,7 +24,7 @@ Needs Node 24.
 
 ```
 npm install
-npm run dev:server   # API on :8080, prints the first sign-in link
+npm run dev:server   # API on :8080, prints the first sign-in link; data goes in ./data
 npm run dev          # app on :5173
 npm test
 npm run build        # type check and build; then `npm start` serves it on :8080
@@ -29,7 +34,8 @@ When you change the app icon, give the PNG files new names in `public/`, `index.
 
 ## Deploy
 
-Pushing to `main` builds `ghcr.io/shredness/froogal`. Pull the new image with your container manager.
+Pushing to `main` runs the tests, then builds `ghcr.io/shredness/froogal` (`:latest` and the commit SHA). Pull the new image with your container manager.
+Pull requests run the tests and build the image without publishing it.
 After the first build, check that the package is public (or give the host registry credentials).
 
 The container has no network. The reverse proxy reaches it through a socket file, so a broken-into app
@@ -39,7 +45,16 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 2. Start the stack from [deploy/froogal.yml](deploy/froogal.yml) with values from [deploy/froogal.env.example](deploy/froogal.env.example).
 3. In the reverse proxy's own stack, mount only the socket folder: `DATA_DIR/run:/froogal-run`.
 4. Add the DNS record and certificate name, then the site from [deploy/swag](deploy/swag).
-5. Open the one-time owner link printed in the container log.
+5. Open the one-time owner link printed in the container log. It is valid for 48 hours; restarting prints a new one until there is an owner.
+
+The server reads four settings. The image and the example stack set them for you:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PUBLIC_URL` | `http://localhost:8080` | Address used in sign-in and invite links |
+| `DATA_DIR` | `./data` (`/data` in the image) | Folder for the database. In `froogal.env` the same name is the host folder mounted there |
+| `SOCKET_PATH` | unset | Listen on this socket file instead of a port |
+| `PORT` | `8080` | Port, when `SOCKET_PATH` is unset |
 
 ## Everyday
 
@@ -52,9 +67,10 @@ cannot connect to the host, the LAN, other containers or the proxy itself.
 - In the store, a runner ticks items off (it works with no signal and syncs later). **Not here** moves an item the shelf did not have
   to the next-best store, staying within the stops you are already making when a stop limit is set. Reopening the list forgets those.
   The screen stays on while a finalized list is open, where the browser allows it.
+- **Re-split unticked** works the split out again for what is left, for example after prices change mid-trip.
 - On a laptop the stores' lists sit side by side.
 - Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.
-- Lost the owner's only device: `docker exec <container> node src/server/main.ts recover`.
+- Lost the owner's only device: `docker exec froogal node src/server/main.ts recover` prints a sign-in link that works once within 48 hours.
 - Back up by copying the data folder while the container is stopped.
 - Saved prices are kept: open a price to see its history (up to 50 per item and price list). Deleting an item deletes its history.
 - Price books can be imported and exported on the **Prices** tab. See [the sample](deploy/price-book.sample.json).
@@ -75,6 +91,8 @@ Froogal never signs in to a store. You bring the receipts.
    Products you do not compare, such as bags, can be skipped. A paired product prices its item from every later receipt.
 
 A receipt price is the price per pack before instant savings; the savings count as a sale on that day only.
+An older receipt never replaces a newer price, so loading past receipts is safe. Each receipt is kept on the server,
+once even if it is brought in twice, for spotting what the family buys again and again.
 
 ### Amazon
 
@@ -86,14 +104,12 @@ code. By default only the last year, only Amazon's Grocery department and only i
 cancelled and undelivered lines and orders in another currency are always left out. The pack size is read from the title
 ("1.4 Ounce, 12 Count" is 16.8 oz, "One Medium" is 1 ct) and written at the end of the short name. Loose produce with no size
 in its title ("Red Onion") is left out while **Only items with a pack size** is ticked. To see buying patterns over years,
-set **Orders from** further back: old receipts never replace a newer price. Whole Foods in-store
+set **Orders from** further back. Whole Foods in-store
 purchases are not in this file.
 
 For a current price, open the product page in your own browser, select all, copy, and paste it into **Fill from a product page**
 in the price editor. Froogal reads the price and the unit price Amazon prints (for example "$0.15 / Ounce") and works out the pack
 size from them. This works for other stores' product pages too. Froogal itself never fetches Amazon pages.
-An older receipt never replaces a newer price, so loading past receipts is safe. Each receipt is kept on the server,
-once even if it is brought in twice, for spotting what the family buys again and again.
 
 ## Staples
 
@@ -145,3 +161,8 @@ What it does:
 The fetcher can load store sign-in details for source adapters that need them, but none ships yet: Costco's and Stop & Shop's terms both forbid automated access to their sites.
 If one is added, its details are read only on the computer running the fetcher, from a secret file named by `NAME_FILE` (preferred; keep it `chmod 600`) or the `NAME` environment variable.
 They never go in the sources file (it refuses them), the repository, the price book or the container, and they are blanked out of everything the fetcher prints.
+
+## License
+
+[MIT](LICENSE): free to use, change and share, with the copyright notice kept. Price and store data keep their own licenses
+(Open Prices and OpenStreetMap: Open Database License).
