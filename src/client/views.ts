@@ -1,11 +1,13 @@
+import { age, isStale, lastPaid } from '../shared/fresh.ts';
 import { itemLabel, parseLine } from '../shared/matching.ts';
 import { keyLabel, planList, priceKeys, priceOn, totals } from '../shared/pricing.ts';
 import { isOp, type Action } from '../shared/ops.ts';
-import type { Line, Plan, State, Store } from '../shared/types.ts';
+import type { Item, Line, Plan, State, Store } from '../shared/types.ts';
 import { editItem, editLine } from './editors.ts';
 import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
 import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { importReceipt, receiptItems } from './receipts.ts';
+import { shelfPrice } from './shelf.ts';
 import { staplesDialog } from './staples.ts';
 import { compareDialog } from './compare.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
@@ -28,6 +30,7 @@ function detail(state: State, plan: Plan): (Node | string)[] {
     if (plan.save > 0.005) out.push(' · ', h('em', {}, `saves ${money(plan.save)}`));
   }
   if (plan.checkShelf) out.push(' ', tag(`check ${keyLabel(state.stores, plan.checkShelf)} shelf`, true));
+  if (plan.stale) out.push(' ', tag(`old price: ${plan.stale.map((k) => keyLabel(state.stores, k)).join(', ')}`, true));
   if (plan.wholePack) out.push(' ', tag('big perishable packs judged by full price'));
   return out;
 }
@@ -89,6 +92,7 @@ export function listView(): Node[] {
     else actions.push(button('Not ready yet', () => dispatch({ type: 'setReady', listId, ready: false })));
   }
   if (list.status === 'open' && (state.codes?.length ?? 0) > 0) actions.push(button('Staples', () => staplesDialog(redraw)));
+  if (runner && list.status !== 'done' && state.stores.length) actions.push(button('Shelf price', () => shelfPrice()));
   if (!runner) {
     // A coordinator builds the list; the rest is the runner's.
   } else if (list.status === 'final' || list.status === 'shopping') {
@@ -189,6 +193,9 @@ function exportBook() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Show only items with a price old enough to check again. */
+let onlyOld = false;
+
 export function pricesView(): Node[] {
   const state = view();
   const picker = h('input', {
@@ -198,9 +205,29 @@ export function pricesView(): Node[] {
   const items = [...state.items].sort((a, b) => itemLabel(a).localeCompare(itemLabel(b)));
   const codes = state.codes ?? [];
   const waiting = codes.filter((c) => !c.itemId && !c.ignore).length;
+  const date = today();
+  const keys = priceKeys(state.stores);
+  const oldAt = (item: Item) => keys.filter((k) => item.offers[k] && isStale(item, item.offers[k], date));
+  const old = items.filter((i) => oldAt(i).length);
+  if (!old.length) onlyOld = false;
+  const card = (item: Item) => {
+    const paid = lastPaid(codes, item.id);
+    const stale = oldAt(item);
+    return h('button', { type: 'button', class: 'card', onclick: () => (onlyOld ? shelfPrice({ itemId: item.id, priceKey: stale[0] }) : editItem(item.id)) },
+      h('b', {}, itemLabel(item)),
+      h('span', {}, keys.map((key) => {
+        const offer = item.offers[key];
+        const p = offer && priceOn(offer, date);
+        return p && `${keyLabel(state.stores, key)} ${perUnit(p.unitPrice, p.baseUnit)}`;
+      }).filter(Boolean).join(' · ') || 'No prices'),
+      paid && h('span', {}, `Last paid ${money(paid.last.sale ?? paid.last.price)}${paid.last.per ? ` per ${paid.last.per}` : ''} at ${keyLabel(state.stores, paid.priceKey)}, ${age(paid.last.date, date)}`),
+      stale.length > 0 && h('span', {}, ...stale.map((k) => h('span', { class: 'tag warn' }, `recheck ${keyLabel(state.stores, k)}: ${age(item.offers[k]!.seen, date)}`))),
+    );
+  };
   return [
     h('div', { class: 'row' },
-      button('Add item', () => editItem(undefined), 'pri'),
+      state.stores.length > 0 && button('Shelf price', () => shelfPrice(), 'pri'),
+      button('Add item', () => editItem(undefined), state.stores.length ? '' : 'pri'),
       h('button', { type: 'button', disabled: lookupRunning(), onclick: () => void lookUpPrices(redraw) },
         lookupRunning() ? 'Looking up…' : 'Look up prices'),
       button('Import receipts', () => importReceipt(redraw)),
@@ -211,16 +238,10 @@ export function pricesView(): Node[] {
       button('Export', exportBook),
       picker,
     ),
-    !items.length ? h('p', { class: 'empty' }, 'No items yet. Add one, or import a price book.') : h('ul', { class: 'cards' },
-      ...items.map((item) => h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => editItem(item.id) },
-        h('b', {}, itemLabel(item)),
-        h('span', {}, priceKeys(state.stores).map((key) => {
-          const offer = item.offers[key];
-          const p = offer && priceOn(offer, today());
-          return p && `${keyLabel(state.stores, key)} ${perUnit(p.unitPrice, p.baseUnit)}`;
-        }).filter(Boolean).join(' · ') || 'No prices'),
-      ))),
-    ),
+    ...(old.length ? [h('div', { class: 'row' },
+      button(onlyOld ? 'Show all items' : `Recheck old prices (${old.length})`, () => { onlyOld = !onlyOld; redraw(); }, onlyOld ? '' : 'warn'))] : []),
+    !items.length ? h('p', { class: 'empty' }, 'No items yet. Add one, or import a price book.')
+      : h('ul', { class: 'cards' }, ...(onlyOld ? old : items).map((item) => h('li', {}, card(item)))),
   ];
 }
 

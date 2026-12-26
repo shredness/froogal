@@ -14,10 +14,14 @@ export interface ReceiptLine {
   amount: number;
   /** Instant savings and coupons taken off this product, for all packs. */
   savings: number;
+  /** Sold by weight: how much the line was for. `qty` is then 1. */
+  weight?: { size: number; unit: Unit };
 }
 
 export interface ParsedReceipt {
   date?: string;
+  /** Before tax. */
+  subtotal?: number;
   total?: number;
   lines: ReceiptLine[];
   /** Lines with an amount that were not understood, shown so nothing is lost silently. */
@@ -40,6 +44,9 @@ const AMOUNT_AT_END = /(-?)\$?(\d{1,5}\.\d{2})(-?)(?:\s+[A-Z*]{1,2})?$/;
 const isTotal = (rest: string) => /\bTOTAL\b/i.test(rest) && !/SUB ?TOTAL|SAV|TAX|ITEMS/i.test(rest);
 
 const QTY_LINE = /^(\d{1,2})\s*@\s*\$?(\d{1,5}\.\d{2})/;
+
+// Sold by weight: "1.23 lb @ 0.59 /lb", "1.23 lb @ $0.59/lb 0.73 F".
+const WEIGHT_LINE = /^(\d{1,3}\.\d{1,3})\s*(lb|kg|oz)s?\.?\s*(?:@|at)\s*\$?(\d{1,5}\.\d{2})\s*(?:(?:\/|per)\s*(?:lb|kg|oz)\b\.?)?/i;
 
 /** Text read from a receipt, as an id that stays the same each time it is printed. */
 export const codeFromText = (text: string) => text.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -72,11 +79,25 @@ export function parseReceipt(text: string): ParsedReceipt {
   const out: ParsedReceipt = { lines: [], skipped: [] };
   out.date = readDate(text);
   const drafts: Draft[] = [];
-  const qtyHints: { at: number; qty: number; each: number }[] = [];
+  const qtyHints: { at: number; qty: number; each: number; unit?: Unit }[] = [];
+  // The line above, when it is words with no price: the name of what the next line weighs.
+  let name = '';
   // Savings that name their product by number, applied once all products are read.
   const pointed: { code: string; amount: number; raw: string }[] = [];
 
   for (const line of raw) {
+    const above = name;
+    name = '';
+    const w = WEIGHT_LINE.exec(line);
+    if (w) {
+      const weight = { size: Number(w[1]), unit: w[2]!.toLowerCase() as Unit };
+      const paid = AMOUNT_AT_END.exec(line.slice(w[0].length).trim());
+      if (above && paid && weight.size > 0) {
+        const amount = Number(paid[2]);
+        if (amount > 0) drafts.push({ code: codeFromText(above), text: above.slice(0, 80), qty: 1, amount, savings: 0, unit: amount, weight });
+      } else qtyHints.push({ at: drafts.length, qty: weight.size, each: Number(w[3]), unit: weight.unit });
+      continue;
+    }
     const q = QTY_LINE.exec(line);
     const after = q ? line.slice(q[0].length).trim() : '';
     if (q && (!after || /^\$?\d{1,5}\.\d{2}-?(\s+[A-Z*]{1,2})?$/.test(after))) {
@@ -84,12 +105,16 @@ export function parseReceipt(text: string): ParsedReceipt {
       continue;
     }
     const m = AMOUNT_AT_END.exec(line);
-    if (!m) continue; // headers, addresses, member number: nothing to price
+    if (!m) { // headers, addresses, member number: nothing to price
+      if (/[A-Za-z]{2}/.test(line)) name = line;
+      continue;
+    }
     const amount = Number(m[2]);
     const negative = m[1] === '-' || m[3] === '-';
     let rest = line.slice(0, m.index).trim();
 
     if (NOT_A_PRODUCT.test(rest)) {
+      if (/SUB ?TOTAL/i.test(rest) && !negative) out.subtotal ??= amount;
       if (isTotal(rest) && !negative) out.total = amount;
       continue;
     }
@@ -123,9 +148,11 @@ export function parseReceipt(text: string): ParsedReceipt {
   // "2 @ 4.99" on its own line belongs to the product it multiplies out to.
   for (const hint of qtyHints) {
     const near = [drafts[hint.at - 1], drafts[hint.at]].find(
-      (d) => d && d.qty === 1 && Math.abs(d.amount - hint.qty * hint.each) < 0.02,
+      (d) => d && d.qty === 1 && !d.weight && Math.abs(d.amount - hint.qty * hint.each) < 0.02,
     );
-    if (near) {
+    if (near && hint.unit) {
+      if (hint.qty > 0) near.weight = { size: hint.qty, unit: hint.unit };
+    } else if (near) {
       near.qty = hint.qty;
       near.unit = hint.each;
     }
@@ -139,13 +166,13 @@ export function parseReceipt(text: string): ParsedReceipt {
 
   // The same product rung up again at the same price is one line with a bigger quantity.
   for (const d of drafts) {
-    const same = out.lines.find((l) => l.code === d.code && Math.abs(l.amount / l.qty - d.unit) < 0.005);
+    const same = !d.weight && out.lines.find((l) => l.code === d.code && !l.weight && Math.abs(l.amount / l.qty - d.unit) < 0.005);
     if (same && same.qty + d.qty <= 99) {
       same.qty += d.qty;
       same.amount = cents(same.amount + d.amount);
       same.savings = cents(same.savings + d.savings);
     } else {
-      out.lines.push({ code: d.code, text: d.text, qty: d.qty, amount: d.amount, savings: d.savings });
+      out.lines.push({ code: d.code, text: d.text, qty: d.qty, amount: d.amount, savings: d.savings, ...(d.weight ? { weight: d.weight } : {}) });
     }
   }
   // Savings bigger than the price are a misread, not a free product.
@@ -166,7 +193,11 @@ const WORD_UNITS: [RegExp, Unit][] = [
 
 export function sizeFromText(text: string): { size: number; unit: Unit } | undefined {
   const m = SIZE_IN_TEXT.exec(text);
-  if (!m) return undefined;
+  if (!m) {
+    // "MILK GAL": one gallon, with the 1 left out.
+    const gal = /\b(HALF )?GAL(?:LON)?\b/i.exec(text);
+    return gal ? { size: gal[1] ? 0.5 : 1, unit: 'gal' } : undefined;
+  }
   let size = Number(m[1]);
   const word = m[2]!.toUpperCase().replace(/\s/g, '');
   if (/^(ML|MILLILITERS?)$/.test(word)) return size > 0 ? { size: cents(size / 1000), unit: 'l' } : undefined;
@@ -182,7 +213,8 @@ export function sizeFromText(text: string): { size: number; unit: Unit } | undef
 export function codeOffer(code: StoreCode): Offer | null {
   if (!code.itemId || code.ignore) return null;
   const offer: Offer = { price: code.last.price, source: 'receipt', seen: code.last.date };
-  if (code.size && code.unit) Object.assign(offer, { size: code.size, unit: code.unit });
+  if (code.last.per) Object.assign(offer, { size: 1, unit: code.last.per });
+  else if (code.size && code.unit) Object.assign(offer, { size: code.size, unit: code.unit });
   // A receipt does not say when a sale ends, so it counts for that day only.
   if (code.last.sale !== undefined && code.last.sale < code.last.price) Object.assign(offer, { sale: code.last.sale, saleEnd: code.last.date });
   return offer;
@@ -217,6 +249,9 @@ export function itemFromText(text: string): { brand: string; product: string } {
   }
   return { brand, product: titleCase(rest || text).slice(0, 80) };
 }
+
+/** Whether text reaches a receipt's grand total, which is where a receipt ends. */
+export const hasTotal = (text: string): boolean => text.split('\n').some((l) => kind(l.replace(/\s+/g, ' ').trim()) === 'total');
 
 /** What a line is, for telling receipts apart. */
 function kind(line: string): 'product' | 'total' | 'other' {

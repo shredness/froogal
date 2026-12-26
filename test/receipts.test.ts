@@ -105,6 +105,8 @@ describe('reading a receipt', () => {
     expect(sizeFromText('OLIVE OIL 2 L')).toEqual({ size: 2, unit: 'l' });
     expect(sizeFromText('JUICE 64 FL OZ')).toEqual({ size: 64, unit: 'fl oz' });
     expect(sizeFromText('BANANAS')).toBeUndefined();
+    expect(sizeFromText('STORE MILK GAL')).toEqual({ size: 1, unit: 'gal' });
+    expect(sizeFromText('CIDER HALF GAL')).toEqual({ size: 0.5, unit: 'gal' });
   });
 });
 

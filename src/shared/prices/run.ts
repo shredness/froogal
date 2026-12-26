@@ -1,3 +1,4 @@
+import { addDays } from '../fresh.ts';
 import { isOp } from '../ops.ts';
 import { baseUnit } from '../pricing.ts';
 import type { Item, Offer, Store } from '../types.ts';
@@ -17,9 +18,7 @@ export interface Report {
   errors: string[];
 }
 
-const DAY_MS = 86_400_000;
-export const addDays = (date: string, days: number) =>
-  new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+export { addDays };
 
 const isNum = (v: unknown, min = -Infinity, max = Infinity) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 

@@ -1,3 +1,4 @@
+import { isStale, saleRunning } from './fresh.ts';
 import { itemLabel, matchItems } from './matching.ts';
 import type { Item, Line, Offer, Plan, State, Store, Unit } from './types.ts';
 
@@ -29,7 +30,7 @@ export function priceOn(offer: Offer, date: string): Priced | null {
   const saleLive =
     !!offer.sale &&
     offer.sale > 0 &&
-    (!offer.saleEnd || offer.saleEnd >= date) &&
+    saleRunning(offer, date) &&
     (!offer.clipRequired || !!offer.clipped);
   const price = saleLive ? offer.sale! : offer.price;
   if (!price || price <= 0) return null;
@@ -118,6 +119,10 @@ export function planLine(line: LineLike, state: State, date: string, allowed?: s
     return { ...blank, status: 'unpriced', label: itemLabel(first), itemId: first.id, perishable: first.perishable };
   }
 
+  const old = (...cs: Candidate[]) => {
+    const keys = [...new Set(cs.filter((c) => isStale(c.item, c.offer, date)).map((c) => c.key))];
+    return keys.length ? { stale: keys } : {};
+  };
   const describe = (c: Candidate) => ({
     label: itemLabel(c.item),
     itemId: c.item.id,
@@ -135,7 +140,7 @@ export function planLine(line: LineLike, state: State, date: string, allowed?: s
   if (usable.length === 1) {
     const only = usable[0]!;
     // Other places may still sell it when stops are limited.
-    if (all.length === 1) return { save: 0, status: 'only', ...describe(only) };
+    if (all.length === 1) return { save: 0, status: 'only', ...describe(only), ...old(only) };
   }
 
   if (!comparable(usable)) {
@@ -155,7 +160,7 @@ export function planLine(line: LineLike, state: State, date: string, allowed?: s
   const { cost, wholePack } = costing(line, pool, state);
   const best = cheapest(usable, cost);
   const others = pool.filter((c) => c.key !== best.key);
-  if (!others.length) return { save: 0, status: 'only', ...describe(best) };
+  if (!others.length) return { save: 0, status: 'only', ...describe(best), ...old(best) };
 
   const next = cheapest(others, cost);
   const estimate = others.find((c) => c.offer.source === 'website' && isCostco(state.stores, c.key));
@@ -167,6 +172,7 @@ export function planLine(line: LineLike, state: State, date: string, allowed?: s
     save: wholePack
       ? Math.max(0, cost(next) - cost(best))
       : Math.max(0, (next.unitPrice! - best.unitPrice!) * best.baseQty! * line.qty),
+    ...old(best, next),
     checkShelf: estimate?.key,
     wholePack: wholePack || undefined,
   };

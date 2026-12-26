@@ -9,8 +9,9 @@ function serviceWorker(): Plugin {
     enforce: 'post',
     generateBundle(_, bundle) {
       const publicFiles = readdirSync('public');
-      // The PDF reader is big and only needed on a computer importing receipts, so phones do not keep it.
-      const shell = Object.keys(bundle).filter((f) => !/pdf/i.test(f));
+      // The PDF and photo readers are big and only needed when importing receipts, so phones do not keep
+      // them up front. The barcode reader is kept: it is for the store, where there may be no signal.
+      const shell = Object.keys(bundle).filter((f) => !/pdf|tesseract|traineddata|worker\.min/i.test(f));
       const files = [...new Set(['/index.html', ...shell.map((f) => `/${f}`), ...publicFiles.map((f) => `/${f}`)])];
       const template = readFileSync('src/client/sw.js', 'utf8');
       const hash = createHash('sha256').update(template + files.join());
@@ -25,7 +26,20 @@ function serviceWorker(): Plugin {
   };
 }
 
+/** The photo reader asks for its English data by this exact name, so it cannot be given a hashed one. */
+function ocrData(): Plugin {
+  const path = `assets/tesseract-eng-1/eng.traineddata.gz`;
+  const read = () => readFileSync('node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz');
+  return {
+    name: 'froogal-ocr-data',
+    configureServer: (server) => void server.middlewares.use(`/${path}`, (_, res) => void res.end(read())),
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: path, source: read() });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [serviceWorker()],
+  plugins: [ocrData(), serviceWorker()],
   server: { proxy: { '/api': { target: 'http://localhost:8080', headers: { origin: 'http://localhost:8080' } } } },
 });

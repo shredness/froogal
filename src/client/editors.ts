@@ -1,3 +1,4 @@
+import { age, isStale, lastPaid } from '../shared/fresh.ts';
 import { itemLabel, matchItems } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
 import { pagePrice } from '../shared/amazon.ts';
@@ -114,7 +115,8 @@ function offerRows(state: State, item: Item, after: () => void) {
     const p = offer && priceOn(offer, today());
     return h('button', { type: 'button', class: 'offer', onclick: () => editOffer(item.id, key, after) },
       h('b', {}, keyLabel(state.stores, key)),
-      h('span', {}, p ? `${money(p.price)}${p.onSale ? ' sale' : ''} · ${perUnit(p.unitPrice, p.baseUnit)}` : 'Add price'),
+      h('span', {}, p ? `${money(p.price)}${p.onSale ? ' sale' : ''} · ${perUnit(p.unitPrice, p.baseUnit)}, ${age(offer.seen, today())}` : 'Add price',
+        p && isStale(item, offer, today()) && ' ', p && isStale(item, offer, today()) && h('span', { class: 'tag warn' }, 'recheck')),
     );
   });
 }
@@ -123,6 +125,8 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
   const state = view();
   const existing = state.items.find((i) => i.id === id);
   const item = existing ?? { id: uid(), brand: '', product: '', variant: '', aliases: '', perishable: false, genericOk: true, offers: {}, ...preset };
+
+  const paid = lastPaid(state.codes, item.id);
 
   const brand = input(item.brand, { maxlength: 80, placeholder: 'e.g. Kirkland' });
   const product = input(item.product, { maxlength: 80, required: true, placeholder: 'e.g. chickpeas' });
@@ -171,6 +175,8 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
     ),
     // Prices are the runner's to keep.
     existing && isRunner() && h('h3', {}, 'Prices'),
+    existing && isRunner() && paid && h('p', { class: 'hint' },
+      `Last paid ${money(paid.last.sale ?? paid.last.price)}${paid.last.per ? ` per ${paid.last.per}` : ''} at ${keyLabel(state.stores, paid.priceKey)} on ${paid.last.date}.`),
     existing && isRunner() && !state.stores.length && h('p', { class: 'hint' }, 'Add your stores first, on the Stores tab.'),
     ...(existing && isRunner() ? offerRows(state, item, () => editItem(item.id)) : []),
   );

@@ -311,7 +311,8 @@ export function openDb(dir: string) {
     /** Keep the history in step with an op. Call from inside `apply`. */
     trackPrices(state: State, op: Op, by: string) {
       if (op.type === 'deleteItem') db.prepare('DELETE FROM prices WHERE item = ?').run(op.itemId);
-      if (op.type === 'setOffer' && op.offer && state.items.some((i) => i.id === op.itemId)) {
+      // A price that was refused, such as one older than the saved one, is not history.
+      if (op.type === 'setOffer' && op.offer && state.items.find((i) => i.id === op.itemId)?.offers[op.priceKey] === op.offer) {
         record(db, op.itemId, op.priceKey, op.offer, by);
       }
       if (op.type === 'addReceipt') {
