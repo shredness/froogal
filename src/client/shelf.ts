@@ -5,7 +5,8 @@ import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
 import { sizeFromText } from '../shared/receipts.ts';
 import { standing } from '../shared/shelf.ts';
 import { UNITS, type Item, type Offer, type Unit } from '../shared/types.ts';
-import { button, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
+import { checkLinks, pasteBox, siteNote } from './checkstore.ts';
+import { button, check, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
 import { scan } from './scan.ts';
 import { dispatch, view } from './store.ts';
 
@@ -39,12 +40,14 @@ export function shelfPrice(start: { itemId?: string; priceKey?: string } = {}) {
   let itemId = start.itemId;
   let barcode = '';
   let note = '';
+  /** The store whose website was just opened from here, so its page is about to be pasted. */
+  let onSite = '';
   let stopCamera = () => {};
   /** Goes up whenever the camera is no longer wanted, so one still starting is let go. */
   let turn = 0;
   const camOff = () => { turn++; stopCamera(); stopCamera = () => {}; };
 
-  const store = h('select', { value: startKey(keys, start.priceKey), onchange: () => { localStorage.setItem(STORE_KEY, store.value); draw(); } },
+  const store = h('select', { value: startKey(keys, start.priceKey), onchange: () => { localStorage.setItem(STORE_KEY, store.value); onSite = ''; draw(); } },
     ...keys.map((k) => h('option', { value: k }, keyLabel(first.stores, k))));
   const body = h('div', {});
   openDialog('Shelf price', field('Store', store), body);
@@ -111,19 +114,19 @@ export function shelfPrice(start: { itemId?: string; priceKey?: string } = {}) {
       );
     };
 
-    const check = toCheck(state, store.value, date);
+    const worth = toCheck(state, store.value, date);
     return [
       h('div', { class: 'row' }, start),
       video,
       say,
       field('Or find it', name),
       list,
-      check.length > 0 && h('h3', {}, `Worth checking at ${keyLabel(state.stores, store.value)}`),
-      check.length > 0 && h('ul', { class: 'cards' }, ...check.slice(0, 30).map((c) => h('li', {},
+      worth.length > 0 && h('h3', {}, `Worth checking at ${keyLabel(state.stores, store.value)}`),
+      worth.length > 0 && h('ul', { class: 'cards' }, ...worth.slice(0, 30).map((c) => h('li', {},
         h('button', { type: 'button', class: 'card', onclick: () => { barcode = ''; choose(c.item.id); } },
           h('b', {}, itemLabel(c.item), ' ', c.onList && h('span', { class: 'tag' }, 'on the list')),
           h('span', {}, c.why === 'none' ? WHY.none : `${WHY[c.why]}, seen ${age(c.seen!, date)}`))))),
-      check.length > 30 && h('p', { class: 'hint' }, `And ${check.length - 30} more.`),
+      worth.length > 30 && h('p', { class: 'hint' }, `And ${worth.length - 30} more.`),
     ];
   }
 
@@ -147,11 +150,29 @@ export function shelfPrice(start: { itemId?: string; priceKey?: string } = {}) {
     const saleEnd = h('input', { type: 'date', min: date, value: saleOn ? old.saleEnd : '' });
     const verdict = h('div', { class: 'verdict', role: 'status' });
 
+    const web = h('input', { type: 'checkbox', checked: onSite === key });
+    const webRow = h('div', { hidden: onSite !== key }, check('This is a website price', web), h('p', { class: 'hint' }, siteNote(state, key)));
+    const paste = pasteBox(item, { price, size, unit, sale, saleEnd }, onSite === key, () => {
+      web.checked = true;
+      webRow.hidden = false;
+      if (sale.value) saleBox.open = true;
+      judge();
+    });
+    const went = () => {
+      onSite = key;
+      web.checked = true;
+      webRow.hidden = false;
+      paste.box.open = true;
+      paste.focus();
+    };
+    const saleBox = h('details', { open: !!saleOn }, h('summary', {}, 'On sale'),
+      h('div', { class: 'pair' }, field('Sale price', sale), field('Sale ends', saleEnd)));
+
     const offer = (): Offer => ({
       price: Number(price.value),
       ...(Number(size.value) > 0 ? { size: Number(size.value), unit: unit.value as Unit } : {}),
       ...(Number(sale.value) > 0 ? { sale: Number(sale.value), ...(saleEnd.value ? { saleEnd: saleEnd.value } : {}) } : {}),
-      source: 'shelf',
+      source: web.checked ? 'website' : 'shelf',
       seen: date,
     });
     const line = (o: Offer) => {
@@ -180,20 +201,23 @@ export function shelfPrice(start: { itemId?: string; priceKey?: string } = {}) {
       note = `Saved ${itemLabel(item)}. ${said}${status === 'final' || status === 'shopping' ? ' Press Re-split unticked on the list to use it.' : ''}`;
       itemId = undefined;
       barcode = '';
+      onSite = '';
       draw();
     };
 
-    queueMicrotask(() => price.focus());
+    queueMicrotask(() => (onSite === key ? paste.focus() : price.focus()));
     return [
       h('h3', {}, itemLabel(item)),
       !!was && h('p', { class: 'hint' }, `Was ${money(was.price)}${old.size ? ` for ${old.size} ${old.unit}` : ''}, seen ${age(old.seen, date)}.`),
+      checkLinks(state, item, [key], went, () => shelfPrice({ itemId: item.id, priceKey: key })),
+      paste.box,
       h('form', { onsubmit: (e: Event) => { e.preventDefault(); save(); } },
         field('Price', price),
         h('div', { class: 'pair' }, field('Pack size', size), field('Unit', unit)),
         h('p', { class: 'hint' }, 'Sold by weight? Enter the price per lb, with a size of 1 lb.'),
         verdict,
-        h('details', { open: !!saleOn }, h('summary', {}, 'On sale'),
-          h('div', { class: 'pair' }, field('Sale price', sale), field('Sale ends', saleEnd))),
+        webRow,
+        saleBox,
         h('div', { class: 'row' },
           h('button', { class: 'pri' }, 'Save price'),
           !!old?.price && button('Same as before', () => {
@@ -201,7 +225,7 @@ export function shelfPrice(start: { itemId?: string; priceKey?: string } = {}) {
             if (!size.value && old.size) { size.value = String(old.size); unit.value = old.unit!; }
             judge();
           }),
-          button('Another item', () => { itemId = undefined; barcode = ''; note = ''; draw(); }))),
+          button('Another item', () => { itemId = undefined; barcode = ''; note = ''; onSite = ''; draw(); }))),
     ];
   }
 

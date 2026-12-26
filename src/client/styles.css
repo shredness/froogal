@@ -26,6 +26,7 @@ nav { position: fixed; inset: auto 14px calc(14px + env(safe-area-inset-bottom))
 nav button { background: none; border: 0; color: var(--bg); }
 nav button[aria-current='true'] { background: var(--bg); color: var(--ink); }
 button { font: 600 15px system-ui, sans-serif; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+a.btn { display: inline-flex; align-items: center; font: 600 15px system-ui, sans-serif; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; }
 button.pri { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 button.warn { color: var(--warn); border-color: currentColor; }
 input, textarea, select { font: 16px/1.5 system-ui, sans-serif; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
@@ -88,6 +89,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .rline.more input { min-height: 36px; padding: 4px 8px; }
 
 .scan { width: 100%; max-height: 40dvh; object-fit: cover; border-radius: 10px; background: #000; }
+details > summary { cursor: pointer; margin-bottom: 6px; }
 .verdict { padding: 10px 14px; border-radius: 10px; background: var(--mist); margin: 10px 0; }
 .verdict:empty { display: none; }
 .verdict p { margin: 0; }

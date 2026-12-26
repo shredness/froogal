@@ -5,8 +5,8 @@ import type { Unit } from './types.ts';
 // when the person asks for their data (Account, Manage your data, Request your
 // data, Your Orders): "Your Amazon Orders/Order History.csv" inside a ZIP
 // (Retail.OrderHistory.1.csv in older ones). Current prices
-// come from a product page the person opened and copied themselves. Froogal
-// never fetches anything from Amazon.
+// come from a product page the person opened and copied themselves (page.ts).
+// Froogal never fetches anything from Amazon.
 
 /** Rows of a CSV file, quotes and line breaks inside quotes handled. */
 export function csvRows(text: string): string[][] {
@@ -200,7 +200,6 @@ function cut(text: string, max: number): string {
   const at = t.lastIndexOf(' ', max);
   return t.slice(0, at > max / 2 ? at : max).replace(/[\s,&(-]+$/, '');
 }
-const SIZE_PHRASE = /\d+(?:\.\d+)?\s?(?:fl\.? ?oz|fluid ounces?|ounces?|oz|pounds?|lbs?|count|ct|grams?|kilograms?|kg|liters?|litres?|ml|gallons?|quarts?)\b(?:\s*\(pack of \d+\))?/i;
 
 export interface AmazonImport {
   receipts: ParsedReceipt[];
@@ -302,60 +301,4 @@ export function amazonOrders(text: string, opts: { since?: string; sizedOnly?: b
     .map((o) => ({ ...o, lines: o.lines.slice(0, MAX_RECEIPT_LINES) }))
     .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
   return out;
-}
-
-// ---- price check from a copied product page ----
-
-const UNIT_WORDS: [RegExp, Unit][] = [
-  [/^(fl\.? ?oz|fluid ounces?)$/i, 'fl oz'],
-  [/^(oz|ounces?)$/i, 'oz'],
-  [/^(lbs?|pounds?)$/i, 'lb'],
-  [/^(kg|kilograms?)$/i, 'kg'],
-  [/^(g|grams?)$/i, 'g'],
-  [/^(l|liters?|litres?)$/i, 'l'],
-  [/^(qt|quarts?)$/i, 'qt'],
-  [/^(gal|gallons?)$/i, 'gal'],
-  [/^(ct|counts?|each|ea|items?|units?|sheets?|loads?)$/i, 'ct'],
-];
-const unitOf = (word: string) => UNIT_WORDS.find(([re]) => re.test(word.trim()))?.[1];
-
-// "($0.41 / Ounce)", "$0.41$0.41/Fl Oz", "$1.10 / 100 g", "$0.25/oz".
-const UNIT_PRICE = /\$(\d{1,4}\.\d{2})(?:\$\d{1,4}\.\d{2})?\s*\/\s*(?:(\d+(?:\.\d+)?)\s*)?(fl\.? ?oz|fluid ounces?|ounces?|oz|pounds?|lbs?|kilograms?|kg|grams?|g|liters?|litres?|l|quarts?|qt|gallons?|gal|counts?|ct|each|ea|items?|units?|sheets?|loads?)\b/i;
-const PRICE = /\$(\d{1,4}\.\d{2})/g;
-
-export interface PagePrice {
-  price: number;
-  size?: number;
-  unit?: Unit;
-  /** What the page itself says the unit price is, per one `unit`. */
-  unitPrice?: number;
-}
-
-/**
- * The price, and the pack size behind it, from a product page the person
- * copied (select all, copy) and pasted. The pack size comes from the unit
- * price the page prints; a size printed on the page wins when it agrees.
- */
-export function pagePrice(text: string): PagePrice | undefined {
-  const t = text.replace(/\s+/g, ' ');
-  const u = UNIT_PRICE.exec(t);
-  if (!u) {
-    const first = PRICE.exec(t);
-    PRICE.lastIndex = 0;
-    if (!first) return undefined;
-    const size = sizeFromText(t);
-    return { price: Number(first[1]), ...size };
-  }
-  const unit = unitOf(u[3]!);
-  const per = Number(u[1]) / (u[2] ? Number(u[2]) : 1);
-  // The pack price is the last price printed before the unit price.
-  const before = [...t.slice(0, u.index).matchAll(PRICE)].map((m) => Number(m[1]));
-  const price = before.at(-1);
-  if (price === undefined || !unit || !(per > 0)) return price === undefined ? undefined : { price };
-  const derived = price / per;
-  const printed = [...t.matchAll(new RegExp(SIZE_PHRASE.source, 'gi'))]
-    .map((m) => sizeFromText(m[0]))
-    .find((s) => s && s.unit === unit && Math.abs(s.size / derived - 1) < 0.05);
-  const size = printed?.size ?? (unit === 'ct' ? Math.round(derived) : Math.round(derived * 10) / 10);
-  return size > 0 ? { price, size, unit, unitPrice: Math.round(per * 1000) / 1000 } : { price };
 }

@@ -80,6 +80,8 @@ export interface Store {
   /** Where the store is, when it was found by search. Narrows price lookups. */
   lat?: number;
   lon?: number;
+  /** The store website's search page, with {item} where the words go. Unset uses the known one for the chain. */
+  searchUrl?: string;
 }
 
 export type PlanStatus =

@@ -98,6 +98,24 @@ After a price changes mid-trip, press **Re-split unticked** to use it.
 The **Prices** tab shows what each item last cost you and marks prices to recheck; **Recheck old prices** lists only those.
 On the shopping list, a line is marked **old price** when an old price helped decide where it goes.
 
+## Prices from a store's website
+
+For when you are not at the shelf. You look the price up yourself, in your own browser and signed in to your own account:
+
+1. In **Shelf price** (pick the store first), or on an item in the **Prices** tab, press **Check at** and the store. Its search results for the item open in a new tab.
+2. Open the product, select all, copy, and go back to Froogal.
+3. Paste into **Paste a product page**. Froogal finds the line naming the item, fills in the price and pack size, and shows
+   what it read. A price marked down is filled in as a sale. Nothing is saved until you check it and press **Save price**.
+
+The pack size comes from the unit price the page prints (such as "$0.15 / Ounce") and the size in the product's name.
+Website prices are saved as **Website**. costco.com prices can differ from the warehouse, so when another store beats one,
+the list says to check the Costco shelf.
+
+Costco, Stop & Shop, Amazon, Walmart and Target links are built in. For any other store, or if a site changes, press
+**Website search** on the **Stores** tab (runners only): search the store's site for "milk" and paste the address of the results.
+
+Froogal never opens or reads the store page itself and never asks for your store password. It sees only the text you paste, which stays on this device.
+
 ## Prices from receipts
 
 Froogal never signs in to a store. You bring the receipts.
@@ -136,9 +154,7 @@ in its title ("Red Onion") is left out while **Only items with a pack size** is 
 set **Orders from** further back. Whole Foods in-store
 purchases are not in this file.
 
-For a current price, open the product page in your own browser, select all, copy, and paste it into **Fill from a product page**
-in the price editor. Froogal reads the price and the unit price Amazon prints (for example "$0.15 / Ounce") and works out the pack
-size from them. This works for other stores' product pages too. Froogal itself never fetches Amazon pages.
+For a current price, see [Prices from a store's website](#prices-from-a-stores-website).
 
 ## Staples
 

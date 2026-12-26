@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amazonOrders, csvRows, isAmazonOrders, pagePrice, shortTitle, titleSize } from '../src/shared/amazon.ts';
+import { amazonOrders, csvRows, isAmazonOrders, shortTitle, titleSize } from '../src/shared/amazon.ts';
 import { itemFromText, sizeFromText } from '../src/shared/receipts.ts';
 
 // Made up, with the headers Amazon's data request uses (Retail.OrderHistory.1.csv).
@@ -122,26 +122,5 @@ describe('Amazon order history, 2025-on layout', () => {
     const got = amazonOrders(many);
     expect(performance.now() - t).toBeLessThan(1500);
     expect(got.receipts.reduce((n, r) => n + r.lines.length, 0)).toBe(5000);
-  });
-});
-
-describe('price check from a copied page', () => {
-  it('reads Amazon price and unit price, and snaps to the printed size', () => {
-    const page = `Amazon.com : Quaker Old Fashioned Oats, 42 Ounce (Pack of 2) : Grocery
-      Visit the Quaker Store 4.8 out of 5 stars
-      -12% $12.99$12.99 ($0.15$0.15 / Ounce)
-      List Price: $14.79 Get Fast, Free Shipping`;
-    expect(pagePrice(page)).toEqual({ price: 12.99, size: 84, unit: 'oz', unitPrice: 0.15 });
-  });
-
-  it('works out the size from the unit price when none is printed, and per 100 g', () => {
-    expect(pagePrice('Coffee beans $18.40 ($0.46 / ounce)')).toEqual({ price: 18.4, size: 40, unit: 'oz', unitPrice: 0.46 });
-    expect(pagePrice('Chocolate $4.00 ($1.60 / 100 g)')).toEqual({ price: 4, size: 250, unit: 'g', unitPrice: 0.016 });
-    expect(pagePrice('Store site: Peanut Butter 16 oz $3.99 $0.25/oz')).toEqual({ price: 3.99, size: 16, unit: 'oz', unitPrice: 0.25 });
-  });
-
-  it('falls back to the first price', () => {
-    expect(pagePrice('Bananas $0.29 each')?.price).toBe(0.29);
-    expect(pagePrice('no prices here')).toBeUndefined();
   });
 });

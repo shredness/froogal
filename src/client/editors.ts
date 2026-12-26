@@ -1,8 +1,8 @@
 import { age, isStale, lastPaid } from '../shared/fresh.ts';
 import { itemLabel, matchItems } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
-import { pagePrice } from '../shared/amazon.ts';
 import { SOURCES, UNITS, type Item, type Line, type Offer, type State } from '../shared/types.ts';
+import { checkLinks, pasteBox, siteNote } from './checkstore.ts';
 import { button, check, closeDialog, field, h, openDialog, perUnit, today, uid, money } from './dom.ts';
 import { api, dispatch, isRunner, sync, view } from './store.ts';
 
@@ -43,7 +43,7 @@ function history(itemId: string, priceKey: string) {
   return box;
 }
 
-export function editOffer(itemId: string, key: string, after: () => void = closeDialog) {
+export function editOffer(itemId: string, key: string, after: () => void = closeDialog, onSite = false) {
   const state = view();
   const item = state.items.find((i) => i.id === itemId);
   if (!item) return closeDialog();
@@ -56,26 +56,15 @@ export function editOffer(itemId: string, key: string, after: () => void = close
   const saleEnd = input(old.saleEnd, { type: 'date' });
   const clipRequired = input('', { type: 'checkbox', checked: old.clipRequired });
   const clipped = input('', { type: 'checkbox', checked: old.clipped });
-  const source = h('select', { value: 'shelf' }, ...SOURCES.map((s) => h('option', { value: s }, SOURCE_NAMES[s]!)));
-  const pasted = h('textarea', { rows: 3, placeholder: 'Open the product page in your browser, select all, copy, and paste here' });
-  const read = h('p', { class: 'hint', role: 'status' });
-  const fill = () => {
-    const got = pagePrice(pasted.value);
-    if (!got) return void (read.textContent = 'No price found in the pasted text.');
-    price.value = String(got.price);
-    if (got.size && got.unit) {
-      size.value = String(got.size);
-      unit.value = got.unit;
-    }
-    source.value = 'website';
-    read.textContent = got.unitPrice !== undefined
-      ? `${money(got.price)}, ${money(got.unitPrice)} per ${got.unit}, so about ${got.size} ${got.unit}. Check the pack size, then save.`
-      : `${money(got.price)}. No unit price on the page: add the pack size, then save.`;
-  };
+  const source = h('select', { value: onSite ? 'website' : 'shelf' }, ...SOURCES.map((s) => h('option', { value: s }, SOURCE_NAMES[s]!)));
+  const paste = pasteBox(item, { price, size, unit, sale, saleEnd }, onSite, () => { source.value = 'website'; });
 
   openDialog(
     `${keyLabel(state.stores, key)}: ${itemLabel(item)}`,
     old.seen ? h('p', { class: 'hint' }, `Last seen ${old.seen} (${SOURCE_NAMES[old.source ?? 'other']})`) : null,
+    checkLinks(state, item, [key], () => { source.value = 'website'; paste.box.open = true; paste.focus(); }, () => editOffer(itemId, key, after)),
+    h('p', { class: 'hint' }, siteNote(state, key)),
+    paste.box,
     form(
       () => {
         const offer: Offer = { source: source.value as Offer['source'], seen: today() };
@@ -85,12 +74,6 @@ export function editOffer(itemId: string, key: string, after: () => void = close
         dispatch({ type: 'setOffer', itemId, priceKey: key, offer });
         after();
       },
-      h('details', {},
-        h('summary', {}, 'Fill from a product page (Amazon or any store site)'),
-        pasted,
-        h('div', { class: 'row' }, button('Read price', fill)),
-        read,
-      ),
       field('Price', price),
       h('div', { class: 'pair' }, field('Pack size', size), field('Unit', unit)),
       h('div', { class: 'pair' }, field('Sale price', sale), field('Sale ends', saleEnd)),
@@ -104,13 +87,15 @@ export function editOffer(itemId: string, key: string, after: () => void = close
     ),
     history(itemId, key),
   );
+  if (onSite) paste.focus();
 }
 
 const clean = <T extends object>(o: T) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 function offerRows(state: State, item: Item, after: () => void) {
-  return priceKeys(state.stores).map((key) => {
+  const keys = priceKeys(state.stores);
+  const rows: HTMLElement[] = keys.map((key) => {
     const offer = item.offers[key];
     const p = offer && priceOn(offer, today());
     return h('button', { type: 'button', class: 'offer', onclick: () => editOffer(item.id, key, after) },
@@ -119,6 +104,9 @@ function offerRows(state: State, item: Item, after: () => void) {
         p && isStale(item, offer, today()) && ' ', p && isStale(item, offer, today()) && h('span', { class: 'tag warn' }, 'recheck')),
     );
   });
+  // Opens the store's site, and that store's price here, ready for the copied page.
+  if (keys.length) rows.push(checkLinks(state, item, keys, (key) => editOffer(item.id, key, after, true), () => editItem(item.id)));
+  return rows;
 }
 
 export function editItem(id: string | undefined, preset: Partial<Item> = {}, created?: (id: string) => void) {
