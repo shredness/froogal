@@ -2,6 +2,7 @@ import { baseUnit, planLine, planList } from './pricing.ts';
 import { addDays } from './fresh.ts';
 import { applyCodeOffer, MAX_CODES, MAX_RECEIPT_LINES, type ReceiptLine } from './receipts.ts';
 import { sameBarcode } from './barcode.ts';
+import { validTemplate } from './storesearch.ts';
 import { SOURCES, UNITS, type Item, type Line, type Offer, type Pack, type State, type Store, type StoreCode, type Unit } from './types.ts';
 
 // Every change is an op. Phones queue ops while offline and the server applies
@@ -358,6 +359,7 @@ const item = shape({
 const coord = (limit: number): Check => (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit;
 const store = shape({
   id, name: str(80, 1), chain: str(80), address: str(200), priceKey: id, lat: optional(coord(90)), lon: optional(coord(180)),
+  searchUrl: optional(validTemplate),
 });
 const stores: Check = (v) => Array.isArray(v) && v.length <= MAX_STORES && v.every(store);
 

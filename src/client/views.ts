@@ -7,6 +7,7 @@ import { editItem, editLine } from './editors.ts';
 import { button, closeDialog, field, h, money, openDialog, perUnit, today, uid } from './dom.ts';
 import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { importReceipt, receiptItems } from './receipts.ts';
+import { editSearch } from './checkstore.ts';
 import { shelfPrice } from './shelf.ts';
 import { staplesDialog } from './staples.ts';
 import { compareDialog } from './compare.ts';
@@ -319,6 +320,7 @@ export function storesView(): Node[] {
         shared && button('Use separate prices', () => set(state.stores.map((o) => (o === s ? { ...o, priceKey: s.id } : o)))),
         own && sameChain.length > 0 &&
           button('Share chain prices', () => set(state.stores.map((o) => (o === s ? { ...o, priceKey: chainKey(s.chain) } : o)))),
+        button('Website search', () => editSearch(s.priceKey, closeDialog)),
         button('Remove', () => confirm(`Remove ${s.name}?`) && set(state.stores.filter((o) => o !== s))),
       ),
     );
