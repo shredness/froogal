@@ -1,6 +1,8 @@
 import { baseUnit, planLine, planList } from './pricing.ts';
+import { addDays } from './fresh.ts';
 import { applyCodeOffer, MAX_CODES, MAX_RECEIPT_LINES, type ReceiptLine } from './receipts.ts';
-import { SOURCES, UNITS, type Item, type Line, type Offer, type State, type Store, type StoreCode, type Unit } from './types.ts';
+import { sameBarcode } from './barcode.ts';
+import { SOURCES, UNITS, type Item, type Line, type Offer, type Pack, type State, type Store, type StoreCode, type Unit } from './types.ts';
 
 // Every change is an op. Phones queue ops while offline and the server applies
 // them in arrival order, so two people never overwrite each other's whole list.
@@ -21,6 +23,7 @@ export type Action =
   | { type: 'putItem'; item: Omit<Item, 'offers'> }
   | { type: 'deleteItem'; itemId: string }
   | { type: 'setOffer'; itemId: string; priceKey: string; offer: Offer | null }
+  | { type: 'addPack'; itemId: string; pack: Pack }
   | { type: 'setStores'; stores: Store[] }
   | { type: 'setMaxStops'; value: number | null }
   | { type: 'setMinStopSavings'; value: number | null }
@@ -37,6 +40,7 @@ export type Op = Action & { id: string };
 export const MAX_LINES = 300;
 export const MAX_ITEMS = 1000;
 export const MAX_STORES = 20;
+export const MAX_PACKS = 30;
 
 export interface Context {
   by: string;
@@ -89,6 +93,14 @@ export function comparable(item: Item, priceKey: string, offer: Offer): boolean 
   return !others.length || others.includes(baseUnit(offer.unit));
 }
 
+/**
+ * A phone that was offline may send a price after someone saved a newer one.
+ * The newest look at the shelf wins, whatever order they arrive in. A saved
+ * date in the future (a phone with a wrong clock) does not block anything.
+ */
+const outdated = (now: Offer | undefined, offer: Offer, at: string) =>
+  !!now && now.seen > offer.seen && now.seen <= addDays(at.slice(0, 10), 1);
+
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 /**
@@ -100,8 +112,11 @@ function addReceipt(state: State, op: Extract<Action, { type: 'addReceipt' }>) {
   const codes = (state.codes ??= []);
   const touched = new Set<StoreCode>();
   for (const line of op.lines) {
-    const price = cents(line.amount / line.qty);
-    const sale = line.savings > 0 ? cents((line.amount - line.savings) / line.qty) : undefined;
+    // By weight, the price is for one lb (or kg, or oz); otherwise for one pack.
+    const each = line.weight ? line.weight.size : line.qty;
+    const price = cents(line.amount / each);
+    const sale = line.savings > 0 ? cents((line.amount - line.savings) / each) : undefined;
+    if (!(price > 0)) continue;
     let code = codes.find((c) => c.priceKey === op.priceKey && c.code === line.code);
     if (!code) {
       if (codes.length >= MAX_CODES) continue;
@@ -111,7 +126,7 @@ function addReceipt(state: State, op: Extract<Action, { type: 'addReceipt' }>) {
     if (!touched.has(code)) code.receipts++;
     touched.add(code);
     if (op.date >= code.last.date) {
-      code.last = sale === undefined ? { date: op.date, price } : { date: op.date, price, sale };
+      code.last = { date: op.date, price, ...(sale === undefined ? {} : { sale }), ...(line.weight ? { per: line.weight.unit } : {}) };
       code.text = line.text;
     }
   }
@@ -218,7 +233,11 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
     case 'putItem': {
       const old = state.items.find((i) => i.id === op.item.id);
       if (old) {
+        // Changing or clearing the barcode by hand undoes a scan onto the wrong item.
+        const was = old.barcode;
+        if (was && was !== op.item.barcode && !op.item.packs) old.packs = old.packs?.filter((p) => !sameBarcode(p.barcode, was));
         Object.assign(old, op.item);
+        if (!old.packs?.length) delete old.packs;
         if (op.item.barcode === undefined) delete old.barcode;
       }
       else if (state.items.length < MAX_ITEMS) state.items.push({ ...op.item, offers: {} });
@@ -237,8 +256,21 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       const item = state.items.find((i) => i.id === op.itemId);
       if (!item) return;
       if (op.offer && !comparable(item, op.priceKey, op.offer)) return;
+      if (op.offer && outdated(item.offers[op.priceKey], op.offer, ctx.at)) return;
       if (!op.offer) delete item.offers[op.priceKey];
       else item.offers[op.priceKey] = op.offer;
+      return;
+    }
+    case 'addPack': {
+      const item = state.items.find((i) => i.id === op.itemId);
+      if (!item) return;
+      // A barcode is one product: scanning it onto another item moves it.
+      for (const i of state.items) {
+        if (i.packs) i.packs = i.packs.filter((p) => !sameBarcode(p.barcode, op.pack.barcode));
+        if (i !== item && i.barcode && sameBarcode(i.barcode, op.pack.barcode)) delete i.barcode;
+      }
+      item.packs = [...(item.packs ?? []), op.pack].slice(-MAX_PACKS);
+      item.barcode ??= op.pack.barcode;
       return;
     }
     case 'setStores':
@@ -310,6 +342,8 @@ const offer = shape({
   source: oneOf(SOURCES),
   seen: date,
 });
+const barcode: Check = (v) => typeof v === 'string' && /^\d{8,14}$/.test(v);
+const pack = shape({ barcode, size: optional((v) => num(v) && (v as number) > 0), unit: optional(oneOf(UNITS)) });
 const item = shape({
   id,
   brand: str(80),
@@ -318,7 +352,8 @@ const item = shape({
   aliases: str(300),
   perishable: bool,
   genericOk: bool,
-  barcode: optional((v) => typeof v === 'string' && /^\d{8,14}$/.test(v)),
+  barcode: optional(barcode),
+  packs: optional((v) => Array.isArray(v) && v.length <= MAX_PACKS && v.every(pack)),
 });
 const coord = (limit: number): Check => (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit;
 const store = shape({
@@ -333,6 +368,7 @@ const receiptLine = shape({
   qty: int(1, 99),
   amount: (v) => num(v) && (v as number) > 0,
   savings: num,
+  weight: optional(shape({ size: (v) => num(v) && (v as number) > 0, unit: oneOf(['lb', 'kg', 'oz']) })),
 });
 const receiptLines: Check = (v) =>
   Array.isArray(v) && v.length >= 1 && v.length <= MAX_RECEIPT_LINES && v.every(receiptLine) &&
@@ -360,6 +396,7 @@ const ACTIONS: Record<Action['type'], Record<string, Check>> = {
   putItem: { item },
   deleteItem: { itemId: id },
   setOffer: { itemId: id, priceKey: id, offer: nullable(offer) },
+  addPack: { itemId: id, pack },
   setStores: { stores },
   setMaxStops: { value: nullable(int(1, MAX_STORES)) },
   setMinStopSavings: { value: nullable(num) },

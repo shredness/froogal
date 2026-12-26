@@ -25,16 +25,19 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm',
 };
 
+// 'wasm-unsafe-eval' lets the bundled photo and barcode readers run. It allows no other script.
 const HEADERS = {
   'Content-Security-Policy':
-    "default-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://prices.openfoodfacts.org; " +
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://nominatim.openstreetmap.org https://prices.openfoodfacts.org; " +
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   'X-Content-Type-Options': 'nosniff',
   // OpenStreetMap's usage policy asks for a referrer; send the origin only.
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // The camera reads barcodes, only while the person has the scanner open.
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
 };
 
 class HttpError extends Error {

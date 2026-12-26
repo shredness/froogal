@@ -20,6 +20,13 @@ export interface Offer {
   seen: string;
 }
 
+/** One barcode, and what is in the pack that carries it. */
+export interface Pack {
+  barcode: string;
+  size?: number;
+  unit?: Unit;
+}
+
 /** One brand of one product. Offers are keyed by price group, not by store. */
 export interface Item {
   id: string;
@@ -33,6 +40,8 @@ export interface Item {
   genericOk: boolean;
   /** The barcode (UPC or EAN) on the pack, for price lookups. */
   barcode?: string;
+  /** Every pack of it scanned so far. Stores sell different sizes, each with its own barcode. */
+  packs?: Pack[];
   offers: Record<string, Offer>;
 }
 
@@ -52,7 +61,11 @@ export interface StoreCode {
   /** Not something the family compares, such as bags or a gift card. */
   ignore?: boolean;
   /** The newest receipt that had it: price per pack before and after instant savings. */
-  last: { date: string; price: number; sale?: number };
+  last: {
+    date: string; price: number; sale?: number;
+    /** Sold by weight: the prices are for one of this unit, not for a pack. */
+    per?: Unit;
+  };
   /** How many receipts it has been on. */
   receipts: number;
 }
@@ -97,6 +110,8 @@ export interface Plan {
   perishable: boolean;
   /** Price group whose website price may be higher than the shelf. */
   checkShelf?: string;
+  /** Price lists in this comparison whose price is old enough to check again. */
+  stale?: string[];
   /** A perishable pack was judged by what it costs whole, not by unit price. */
   wholePack?: boolean;
 }

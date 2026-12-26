@@ -47,7 +47,7 @@ const MIN_SHARED = 2;
 function codePrice(c: StoreCode, items: Item[]): StorePrice {
   const item = c.itemId ? items.find((i) => i.id === c.itemId) : undefined;
   const fromItem = item?.offers[c.priceKey];
-  const size = c.size && c.unit ? { size: c.size, unit: c.unit } : fromItem?.size && fromItem.unit ? { size: fromItem.size, unit: fromItem.unit } : sizeFromText(c.text);
+  const size = c.last.per ? { size: 1, unit: c.last.per } : c.size && c.unit ? { size: c.size, unit: c.unit } : fromItem?.size && fromItem.unit ? { size: fromItem.size, unit: fromItem.unit } : sizeFromText(c.text);
   const price = c.last.sale ?? c.last.price;
   const offer: Offer = { price, source: 'receipt', seen: c.last.date, ...size };
   const p = priceOn(offer, c.last.date);

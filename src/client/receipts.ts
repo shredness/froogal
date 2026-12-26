@@ -1,15 +1,17 @@
 import { itemLabel, words } from '../shared/matching.ts';
 import { keyLabel, priceKeys, priceOn } from '../shared/pricing.ts';
 import { amazonOrders, isAmazonOrders } from '../shared/amazon.ts';
-import { itemFromText, parseReceipts, sizeFromText, type ParsedReceipt } from '../shared/receipts.ts';
+import { hasTotal, itemFromText, codeFromText, parseReceipt, parseReceipts, sizeFromText, type ParsedReceipt, type ReceiptLine } from '../shared/receipts.ts';
 import { UNITS, type Line, type StoreCode, type Unit } from '../shared/types.ts';
 import { button, check, field, h, money, openDialog, today, uid } from './dom.ts';
+import { joinPhotos, offBy, snapCodes, type ReadLine } from '../shared/ocr.ts';
+import { readPhotos } from './ocr.ts';
 import { pdfText } from './pdf.ts';
 import { zipText } from './zip.ts';
 import { dispatch, view } from './store.ts';
 
-// Bring in receipts the person already has: PDFs or a saved page from their
-// store account, or text copied from it. Froogal never signs in to a store,
+// Bring in receipts the person already has: photos of the paper, PDFs or a
+// saved page from their store account, or text copied from it. Froogal never signs in to a store,
 // and files are read on this device.
 
 /** A saved web page as plain text, one block per line. Nothing in it runs. */
@@ -48,7 +50,11 @@ interface Found {
   from: string;
   parsed: ParsedReceipt;
   date: HTMLInputElement;
+  /** Read from photos: the lines can be corrected, and this is what the reader was unsure of. */
+  photo?: { read: ReadLine[]; unsure: Set<ReceiptLine> };
 }
+
+const UNSURE = 75;
 
 export function importReceipt(redraw: () => void) {
   const state = view();
@@ -66,8 +72,10 @@ export function importReceipt(redraw: () => void) {
   // Amazon order files, kept so the filters above can be changed after reading.
   let amazonFiles: { name: string; text: string }[] = [];
   let others: Found[] = [];
+  let photos: Found[] = [];
   let amazonNote = '';
-  const store = h('select', { value: costco ?? keys[0], onchange: () => show() },
+  const remembered = keys.find((k) => k === localStorage.getItem('froogal-store'));
+  const store = h('select', { value: remembered ?? costco ?? keys[0], onchange: () => show() },
     ...keys.map((k) => h('option', { value: k }, keyLabel(state.stores, k))));
   const text = h('textarea', { rows: 5, placeholder: 'Or paste receipt text here' });
   const status = h('p', { class: 'hint', role: 'status' });
@@ -82,11 +90,97 @@ export function importReceipt(redraw: () => void) {
     onchange: () => void readFiles([...(file.files ?? [])]),
   });
 
+  const camera = h('input', { type: 'file', multiple: true, accept: 'image/*', onchange: () => void addPhotos([...(camera.files ?? [])]) });
+
+  /** Photos add up: a long receipt can take several, one after another. */
+  async function addPhotos(files: File[]) {
+    if (!files.length) return;
+    camera.disabled = true;
+    const failed: string[] = [];
+    const read = await readPhotos(files, (text) => { status.textContent = text; }, (name) => failed.push(name));
+    // A photo that stopped before the total goes on in the next one.
+    const last = photos.at(-1);
+    const goesOn = last?.photo && read.length && !hasTotal(last.photo.read.map((l) => l.text).join('\n'));
+    if (goesOn) photos.pop();
+    const receipts = joinPhotos(goesOn ? [last!.photo!.read, ...read] : read);
+    for (const lines of receipts) {
+      const parsed = parseReceipt(lines.map((l) => l.text).join('\n'));
+      const known = (view().codes ?? []).filter((c) => c.priceKey === store.value);
+      const doubtful = lines.filter((l) => l.sure < UNSURE).map((l) => l.text);
+      const unsure = new Set<ReceiptLine>();
+      parsed.lines = snapCodes(parsed.lines, known).map((l, i) => {
+        if (doubtful.some((t) => t.includes(parsed.lines[i]!.text))) unsure.add(l);
+        return l;
+      });
+      photos.push({ ...found1(`Photo receipt ${photos.length + 1}`, parsed), photo: { read: lines, unsure } });
+    }
+    camera.value = '';
+    camera.disabled = false;
+    status.textContent = failed.length ? `Could not read ${failed.join(', ')}.` : '';
+    rebuild();
+  }
+
+  /** The lines of a photographed receipt, each open to correction. */
+  function photoLines(r: Found): Node[] {
+    const { parsed } = r;
+    const off = offBy(parsed);
+    const says = parsed.subtotal !== undefined ? `subtotal of ${money(parsed.subtotal)}` : `total of ${money(parsed.total ?? 0)}`;
+    const verdict = off === undefined
+      ? h('p', { class: 'hint' }, 'No total was read, so compare the prices with the paper. If the receipt goes on, add a photo of the rest.')
+      : off === 0
+        ? h('p', { class: 'hint' }, `The lines add up to the receipt's ${says}. That does not cover pack sizes in the names, so glance at those.`)
+        : h('p', { class: 'error' }, `The lines are ${money(Math.abs(off))} ${off > 0 ? 'over' : 'short of'} the receipt's ${says}. Check them against the paper.`);
+    const num = (value: number, label: string, set: (n: number) => void, whole = false) => {
+      const el = h('input', { type: 'number', inputmode: whole ? 'numeric' : 'decimal', step: whole ? 1 : 0.01, min: whole ? 1 : 0, max: whole ? 99 : 100000, value, 'aria-label': label,
+        onchange: () => { if (el.checkValidity() && el.value) set(Number(el.value)); show(); } });
+      return el;
+    };
+    const rows = parsed.lines.map((l) => {
+      const edited = () => r.photo!.unsure.delete(l);
+      const name = h('input', { value: l.text, maxlength: 80, 'aria-label': 'Product',
+        onchange: () => {
+          const text = name.value.trim();
+          if (/[A-Za-z0-9]/.test(text)) {
+            // Without an item number, the printed name is what tells products apart.
+            if (!/^\d+$/.test(l.code)) l.code = codeFromText(text);
+            l.text = text;
+            edited();
+          }
+          show();
+        } });
+      return h('li', {},
+        h('div', { class: 'rline' }, name,
+          button('✕', () => { parsed.lines = parsed.lines.filter((x) => x !== l); show(); })),
+        h('div', { class: 'rline more' },
+          field('Price', num(l.amount, `Price of ${l.text}`, (n) => { if (n > l.savings) { l.amount = n; edited(); } })),
+          l.weight ? h('span', {}, `${l.weight.size} ${l.weight.unit}`) : field('Packs', num(l.qty, `Packs of ${l.text}`, (n) => { l.qty = Math.round(n); edited(); }, true)),
+          field('Savings', num(l.savings, `Savings on ${l.text}`, (n) => { if (n < l.amount) { l.savings = n; edited(); } }))),
+        h('span', {}, status1(l), ' ', r.photo!.unsure.has(l) && h('span', { class: 'tag warn' }, 'check this')));
+    });
+    return [verdict, h('ul', { class: 'history' }, ...rows), h('div', { class: 'row' },
+      button('Add a line', () => {
+        const text = prompt('Product, as the receipt prints it')?.trim().slice(0, 80);
+        const amount = text && codeFromText(text) ? Number(prompt(`Price of ${text}`)?.replace(/[^0-9.]/g, '')) : 0;
+        if (text && amount > 0 && amount < 100000) parsed.lines.push({ code: codeFromText(text), text, qty: 1, amount, savings: 0 });
+        show();
+      }),
+      button('Remove this receipt', () => { photos = photos.filter((x) => x !== r); rebuild(); }))];
+  }
+
+  const status1 = (l: ReceiptLine) => {
+    const known = (view().codes ?? []).find((c) => c.priceKey === store.value && c.code === l.code);
+    const item = known?.itemId && view().items.find((i) => i.id === known.itemId);
+    return h('span', { class: 'tag' }, known?.ignore ? 'skipped' : item ? itemLabel(item) : known ? 'not paired' : 'new');
+  };
+
   async function readFiles(files: File[]) {
     if (!files.length) return;
     others = [];
     amazonFiles = [];
     const failed: string[] = [];
+    const pictures = files.filter((f) => f.type.startsWith('image/'));
+    if (pictures.length) await addPhotos(pictures);
+    files = files.filter((f) => !pictures.includes(f));
     for (const [n, f] of files.entries()) {
       status.textContent = `Reading ${n + 1} of ${files.length}…`;
       try {
@@ -121,11 +215,12 @@ export function importReceipt(redraw: () => void) {
       return got.receipts.map((parsed) => found1(`Amazon order ${parsed.date ?? ''}`.trim(), parsed));
     });
     if (amazonFiles.length && !amazon) amazonNote += 'Add a store named Amazon (or Whole Foods) on the Stores tab, then choose it above. ';
-    found = [...others, ...fromAmazon];
+    found = [...photos, ...others, ...fromAmazon];
     show();
   }
 
   function readPasted() {
+    photos = [];
     amazonFiles = [];
     amazonBox.hidden = true;
     amazonNote = '';
@@ -136,7 +231,6 @@ export function importReceipt(redraw: () => void) {
   }
 
   function show() {
-    const codes = (view().codes ?? []).filter((c) => c.priceKey === store.value);
     const products = found.reduce((n, r) => n + r.parsed.lines.length, 0);
     preview.replaceChildren(
       h('p', {}, found.length ? `${plural(found.length, 'receipt')}, ${plural(products, 'product')}.` : 'No receipts found.'),
@@ -148,21 +242,16 @@ export function importReceipt(redraw: () => void) {
             !r.date.value && ' ', !r.date.value && h('span', { class: 'tag warn' }, 'needs a date')),
           field('Receipt date', r.date),
           r.parsed.total !== undefined && h('p', { class: 'hint' }, `The receipt's total is ${money(r.parsed.total)}, tax included.`),
-          h('ul', { class: 'history' }, ...r.parsed.lines.map((l) => {
-            const known = codes.find((c) => c.code === l.code);
-            const item = known?.itemId && view().items.find((i) => i.id === known.itemId);
-            return h('li', {},
-              h('span', {}, `${l.text}${l.qty > 1 ? ` ×${l.qty}` : ''}`, ' ',
-                h('span', { class: 'tag' }, known?.ignore ? 'skipped' : item ? itemLabel(item) : known ? 'not paired' : 'new')),
-              h('span', {}, money(l.amount - l.savings), l.savings > 0 ? ` (saved ${money(l.savings)})` : ''),
-            );
-          })),
+          ...(r.photo ? photoLines(r) : [h('ul', { class: 'history' }, ...r.parsed.lines.map((l) => h('li', {},
+            h('span', {}, `${l.text}${l.qty > 1 ? ` ×${l.qty}` : ''}${l.weight ? `, ${l.weight.size} ${l.weight.unit}` : ''}`, ' ', status1(l)),
+            h('span', {}, money(l.amount - l.savings), l.savings > 0 ? ` (saved ${money(l.savings)})` : ''),
+          )))]),
           r.parsed.skipped.length > 0 && h('details', {},
             h('summary', {}, `${r.parsed.skipped.length} line${r.parsed.skipped.length > 1 ? 's' : ''} not understood`),
             h('ul', { class: 'history' }, ...r.parsed.skipped.map((s) => h('li', {}, s))),
           ),
         ];
-        return h('details', { open: found.length === 1 || (!r.date.value && found.length < 20) }, ...parts.filter((p): p is Node => !!p));
+        return h('details', { open: !!r.photo || found.length === 1 || (!r.date.value && found.length < 20) }, ...parts.filter((p): p is Node => !!p));
       }),
     );
   }
@@ -172,6 +261,8 @@ export function importReceipt(redraw: () => void) {
     const ready = found.filter((r) => r.parsed.lines.length && r.date.value && r.date.value <= today());
     const left = found.length - ready.length;
     if (!ready.length) return alert(found.length ? 'Each receipt needs its date.' : 'Choose receipt files or paste a receipt first.');
+    const wrong = ready.filter((r) => r.photo && offBy(r.parsed)).length;
+    if (wrong && !confirm(`${plural(wrong, 'photo receipt')} ${wrong > 1 ? 'do' : 'does'} not add up to the printed total, so a price may be misread. Save anyway?`)) return;
     if (left && !confirm(`${left} receipt${left > 1 ? 's have' : ' has'} no date or no products and will be left out. Save the rest?`)) return;
     for (const r of ready) {
       const id = await receiptId(store.value, r.date.value, r.parsed);
@@ -183,10 +274,12 @@ export function importReceipt(redraw: () => void) {
 
   openDialog('Import receipts',
     h('p', { class: 'hint' },
-      'Choose receipt PDFs from your store account (Costco: Orders & Purchases, then Warehouse), as many as you like, ',
+      'Take a photo of a paper receipt, flat and in good light. For a long one, take several from top to bottom. ',
+      'Or choose receipt PDFs from your store account (Costco: Orders & Purchases, then Warehouse), as many as you like, ',
       'or a saved page, or paste the text. For Amazon, choose the ZIP (or the Order History CSV in it) that Amazon emails after ',
       'Account, Manage your data, Request your data, Your Orders. Files are read on this device. Froogal never signs in to your store.'),
     field('Store', store),
+    field('Photos of paper receipts', camera),
     field('Receipt files', file),
     amazonBox,
     text,
@@ -211,7 +304,7 @@ function likelyLines(code: StoreCode, lines: Line[]): Line[] {
 export function createItem(code: StoreCode, perishable = false) {
   const id = uid();
   dispatch({ type: 'putItem', item: { id, ...itemFromText(code.text), variant: '', aliases: '', perishable, genericOk: true } });
-  const size = code.size && code.unit ? { size: code.size, unit: code.unit } : sizeFromText(code.text);
+  const size = code.last.per ? {} : code.size && code.unit ? { size: code.size, unit: code.unit } : sizeFromText(code.text);
   dispatch({ type: 'linkCode', priceKey: code.priceKey, code: code.code, link: { itemId: id, ...size } });
   return id;
 }
@@ -240,7 +333,7 @@ export function receiptItems(priceKey: string | undefined, redraw: () => void) {
       return h('li', { class: 'card' },
         h('b', {}, c.text, ' ', h('span', { class: unpaired ? 'tag warn' : 'tag' }, c.ignore ? 'skipped' : item ? itemLabel(item) : 'not in price book')),
         h('span', {}, [
-          `${money(perPack(c))} a pack`,
+          `${money(perPack(c))} ${c.last.per ? `per ${c.last.per}` : 'a pack'}`,
           c.last.sale !== undefined ? `${money(c.last.price)} before savings` : '',
           c.last.date,
           keyLabel(state.stores, c.priceKey),
@@ -290,7 +383,7 @@ function pair(code: StoreCode, redraw: () => void) {
   };
 
   openDialog(code.text,
-    h('p', { class: 'hint' }, `${keyLabel(state.stores, code.priceKey)} · ${money(code.last.price)} a pack`,
+    h('p', { class: 'hint' }, `${keyLabel(state.stores, code.priceKey)} · ${money(code.last.price)} ${code.last.per ? `per ${code.last.per}` : 'a pack'}`,
       code.last.sale !== undefined ? `, ${money(code.last.sale)} with savings` : '', ` on ${code.last.date}`),
     h('form', {
       onsubmit: (e: Event) => {

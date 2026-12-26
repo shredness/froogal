@@ -2,7 +2,7 @@
 
 Family grocery list that splits items between local stores by unit price.
 
-The family adds to one shared list. Froogal compares each item across your stores using prices you bring in (receipts,
+The family adds to one shared list. Froogal compares each item across your stores using prices you bring in (receipts and photos of them, shelf tags,
 Amazon order history, a pasted product page, an open price database, or typed by hand) and shows what to buy where.
 It runs in the browser, installs to a phone's home screen and keeps working in the store without a signal.
 
@@ -11,7 +11,9 @@ It runs in the browser, installs to a phone's home screen and keeps working in t
 - A named brand is matched only to that brand. A generic name may go to any brand you have approved.
 - Words are never dropped to force a match; unsure lines are left for you to pick.
 - Stores are compared by unit price. If sizes cannot be compared, no winner is chosen.
-- Sale prices count through their end date. Digital coupons count only once marked clipped.
+- The newest price seen at each store is the one compared, whatever order prices arrive in.
+- An old price still counts but is marked: after 90 days, or 30 for perishables.
+- Sale prices count through their end date; one saved without an end date counts for 14 days. Digital coupons count only once marked clipped.
 - Savings are the winning pack quantity priced against the next-cheapest store.
 - A size typed on a line ("yogurt 32oz", "1 gal milk") is ignored when matching, so it never sends the line to "Needs a look".
 - Optional, on the **Stores** tab: a limit on how many stops a trip has.
@@ -75,18 +77,45 @@ The server reads four settings. The image and the example stack set them for you
 - Saved prices are kept: open a price to see its history (up to 50 per item and price list). Deleting an item deletes its history.
 - Price books can be imported and exported on the **Prices** tab. See [the sample](deploy/price-book.sample.json).
 
+## Prices from the shelf
+
+**Shelf price** (on the **List** and **Prices** tabs, for runners) saves a price in a few taps while you stand at the shelf:
+
+1. Pick the store. It is remembered for the next item.
+2. **Scan barcode**, type its digits, find the item by name, or tap one under **Worth checking**. That list has what
+   the shopping list needs and this store has no usable price for, then saved prices that have gone old.
+3. Type the price and pack size. Before you save, it says how the unit price compares with your cheapest other store.
+
+A barcode is remembered with its pack size, so the next scan fills both in. An item can have several, since stores sell
+different sizes. Labels a store prints for one weighed package are refused, because their digits hold that package's price.
+For things sold by weight, enter the price per lb with a size of 1 lb. Scanning happens on the phone and works with no signal.
+The camera needs the site to be on HTTPS.
+
+After a price changes mid-trip, press **Re-split unticked** to use it.
+
+### Old prices
+
+The **Prices** tab shows what each item last cost you and marks prices to recheck; **Recheck old prices** lists only those.
+On the shopping list, a line is marked **old price** when an old price helped decide where it goes.
+
 ## Prices from receipts
 
 Froogal never signs in to a store. You bring the receipts.
 
 1. On the **Prices** tab, press **Import receipts** and pick the store.
-2. Choose the receipt PDFs from your store account (Costco: **Orders & Purchases**, then **Warehouse**), as many as you like at once.
+2. For a paper receipt, take a photo: flat, in good light, with the whole width in the picture. For a long one take several from
+   top to bottom, overlapping by a few lines; they are joined until the total is reached. The photo is read on this device and
+   is not kept or sent. Every line can be corrected, doubtful ones are marked **check this**, and the lines are added
+   up against the printed total. The total cannot catch a misread pack size, so glance at those.
+   The photo reader is about 7 MB and loads the first time you use it.
+   Or choose the receipt PDFs from your store account (Costco: **Orders & Purchases**, then **Warehouse**), as many as you like at once.
    A file holding several receipts is split into one per receipt. A saved web page or pasted text works too.
    Files are read on this device; the PDF reader is part of Froogal and loads only when needed.
 3. Check what it read. Each receipt's date comes from the receipt; fix any marked **needs a date**. Then **Save receipts**.
 4. **Receipt items** lists every product the receipts named, with its price a pack. Whenever you like, **Create item** adds it to
    the price book, named from the receipt (Costco's "KS" becomes Kirkland) with the pack size the description prints,
    or **Create items for all** does every new one at once. **Pair with…** ties it to a line on the shopping list or an existing item instead.
+   Something sold by weight ("1.23 lb @ 0.59 /lb") is priced per lb.
    A pack size can be added later; until then the item has a price but no unit price.
    Products you do not compare, such as bags, can be skipped. A paired product prices its item from every later receipt.
 
