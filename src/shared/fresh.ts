@@ -18,8 +18,10 @@ export const STALE_DAYS_PERISHABLE = 30;
 /** A sale saved without an end date is believed this long. */
 export const OPEN_SALE_DAYS = 14;
 
+export const staleDays = (item: Pick<Item, 'perishable'>): number => (item.perishable ? STALE_DAYS_PERISHABLE : STALE_DAYS);
+
 export const isStale = (item: Pick<Item, 'perishable'>, offer: Offer, date: string): boolean =>
-  daysBetween(offer.seen, date) > (item.perishable ? STALE_DAYS_PERISHABLE : STALE_DAYS);
+  daysBetween(offer.seen, date) > staleDays(item);
 
 export const saleRunning = (offer: Offer, date: string): boolean =>
   offer.saleEnd ? offer.saleEnd >= date : daysBetween(offer.seen, date) <= OPEN_SALE_DAYS;

@@ -105,3 +105,14 @@ details > summary { cursor: pointer; margin-bottom: 6px; }
   body.wide-list .receipts { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 0 16px; align-items: start; }
   nav { max-width: 640px; margin: 0 auto; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; }
 }
+
+/* A name on the left, an amount on the right. */
+.sum { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; }
+.sum > b:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.month { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.month > summary { display: block; }
+/* Flex hides the browser's own marker. */
+.month > summary b:first-child::before { content: '▸ '; }
+.month[open] > summary b:first-child::before { content: '▾ '; }
+.save.loss { background: var(--warn); color: light-dark(#fff, #07130d); }
+.month > summary .hint { margin: 0 auto 0 0; }

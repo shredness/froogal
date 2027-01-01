@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { receiptPrices, type Op } from '../shared/ops.ts';
 import type { ReceiptLine } from '../shared/receipts.ts';
+import type { PricedItem } from '../shared/savings.ts';
 import { emptyState, type Offer, type State } from '../shared/types.ts';
 
 export const token = () => randomBytes(32).toString('base64url');
@@ -338,6 +339,12 @@ export function openDb(dir: string) {
       return (db.prepare('SELECT id, date, lines FROM purchases WHERE price_key = ? ORDER BY date DESC').all(priceKey) as unknown as
         { id: string; date: string; lines: string }[])
         .map((r) => ({ id: r.id, date: r.date, lines: JSON.parse(r.lines) as ReceiptLine[] }));
+    },
+
+    /** Every saved price of every item, for judging what past trips saved. */
+    allPrices(): PricedItem[] {
+      return (db.prepare('SELECT item, price_key, offer FROM prices').all() as unknown as { item: string; price_key: string; offer: string }[])
+        .map((r) => ({ itemId: r.item, priceKey: r.price_key, offer: JSON.parse(r.offer) as Offer }));
     },
 
     /** Newest first. */

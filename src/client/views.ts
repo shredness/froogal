@@ -9,6 +9,7 @@ import { lookUpPrices, lookupRunning } from './lookup.ts';
 import { importReceipt, receiptItems } from './receipts.ts';
 import { editSearch } from './checkstore.ts';
 import { shelfPrice } from './shelf.ts';
+import { savingsDialog } from './savings.ts';
 import { staplesDialog } from './staples.ts';
 import { compareDialog } from './compare.ts';
 import { chainKey, storesNear, type Found } from './osm.ts';
@@ -96,6 +97,7 @@ export function listView(): Node[] {
     else actions.push(button('Not ready yet', () => dispatch({ type: 'setReady', listId, ready: false })));
   }
   if (list.status === 'open' && (state.codes?.length ?? 0) > 0) actions.push(button('Staples', () => staplesDialog(redraw)));
+  if ((state.codes?.length ?? 0) > 0) actions.push(button('Savings', savingsDialog));
   if (runner && list.status !== 'done' && state.stores.length) actions.push(button('Shelf price', () => shelfPrice()));
   if (!runner) {
     // A coordinator builds the list; the rest is the runner's.

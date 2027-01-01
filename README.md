@@ -167,6 +167,22 @@ Products paired with the same price-book item count together across stores, and 
 Ones that look due and are not on the list are ticked; **Add ticked to the list** adds them. Nothing is added on its own.
 Anything not bought for three of its usual gaps (or a year) moves under **No longer bought**.
 
+## Savings
+
+**Savings** on the List tab says what splitting your shopping really saved, per trip and per month. It is worked out from
+receipts, not from ticked items, and it is built not to flatter:
+
+- A trip is every receipt within three days of its first one. Bring in the receipts of every store you went to, or the trip looks like a one-store trip.
+- What you paid (after instant savings, before tax) is set against buying the same amounts at the **one store** that would have been cheapest for the trip.
+  If that is the store you went to, you saved nothing. If one store would have beaten your split, the trip shows what it cost you.
+- An item counts only when it is paired with a price-book item, has a pack size, and every store in the comparison has a price for it
+  seen within 90 days of that day (30 for perishables). The rest are left out, and each trip says how many and why.
+- A store is in the comparison when it has prices for at least 80% of what could be compared, by money spent.
+- Another brand of the same product counts as the same thing when both are marked as allowed for generic names. The cheapest is used.
+- costco.com prices are not used, since the warehouse is often cheaper.
+
+Open a trip to see every item that counted and both prices. Adding a missing price, size or pairing updates past trips too.
+
 ## Compare what you buy
 
 **Compare what you buy** on the Prices tab lists every product your receipts name, priced per ounce (or fl oz, or each) at
