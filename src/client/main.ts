@@ -150,4 +150,27 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(() => document.visibilityState === 'visible' && data.me && void sync(), 5000);
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js');
+// A new version installs in the background while the old one stays on screen. Look for one whenever the
+// app comes back into view, and switch as soon as nothing would be lost. Unsent changes are kept on the phone.
+let outdated = false;
+function switchVersion() {
+  const typing = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('form input, form textarea')].some((i) => i.offsetParent && i.value.trim());
+  if (!outdated || typing || tab !== 'list' || document.querySelector('dialog')!.open) return;
+  outdated = false;
+  location.reload();
+}
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker;
+  let first = !sw.controller; // the very first install has nothing to replace
+  sw.addEventListener('controllerchange', () => {
+    outdated = !first;
+    first = false;
+    switchVersion();
+  });
+  void sw.register('/sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+  setInterval(switchVersion, 5000);
+}

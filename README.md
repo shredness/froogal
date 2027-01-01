@@ -38,6 +38,8 @@ When you change the app icon, give the PNG files new names in `public/`, `index.
 
 Pushing to `main` runs the tests, then builds `ghcr.io/shredness/froogal` (`:latest` and the commit SHA). Pull the new image with your container manager.
 Pull requests run the tests and build the image without publishing it.
+Recreate the container after pulling; a pull alone keeps the old one running. Phones and browsers then switch to the new version by themselves
+the next time the app is opened or brought back into view, once no dialog is open and nothing is half typed.
 After the first build, check that the package is public (or give the host registry credentials).
 
 The container has no network. The reverse proxy reaches it through a socket file, so a broken-into app
