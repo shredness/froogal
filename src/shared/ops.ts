@@ -75,6 +75,14 @@ function relock(state: State, line: Line, date: string) {
   line.plan = free;
 }
 
+/** Take a line off this trip and onto next week's list. */
+function putOff(state: State, line: Line) {
+  state.list.lines = state.list.lines.filter((l) => l !== line);
+  delete line.plan;
+  delete line.missing;
+  (state.next ??= []).push(line);
+}
+
 function lockUnticked(state: State, date: string) {
   const open = state.list.lines.filter((l) => !l.done);
   const plans = planList(open, state, date);
@@ -213,10 +221,7 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
         // Allowed on a finished list too, so a phone that was offline does not lose the item.
         const line = find(op.lineId);
         if (!line || line.done || (state.next?.length ?? 0) >= MAX_LINES) return;
-        list.lines = list.lines.filter((l) => l !== line);
-        delete line.plan;
-        delete line.missing;
-        (state.next ??= []).push(line);
+        putOff(state, line);
         return;
       }
       const line = later(op.lineId);
@@ -227,6 +232,16 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       return;
     }
     case 'tick': {
+      // Bought by a phone that was offline while someone else closed the trip or put the item off.
+      const bought = op.done && list.status !== 'open' && later(op.lineId);
+      if (bought) {
+        state.next = state.next!.filter((l) => l !== bought);
+        list.lines.push(bought);
+        relock(state, bought, ctx.at.slice(0, 10));
+        bought.done = { by: ctx.by, at: ctx.at };
+        if (list.status === 'final') list.status = 'shopping';
+        return;
+      }
       const line = find(op.lineId);
       if (!line || (list.status !== 'final' && list.status !== 'shopping')) return;
       if (op.done) line.done ??= { by: ctx.by, at: ctx.at };
@@ -270,7 +285,10 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       else delete list.ready;
       return;
     case 'finish':
-      if (list.status === 'final' || list.status === 'shopping') list.status = 'done';
+      if (list.status !== 'final' && list.status !== 'shopping') return;
+      list.status = 'done';
+      // What was not bought is still needed. None is dropped, even past the usual limit.
+      for (const line of list.lines.filter((l) => !l.done)) putOff(state, line);
       return;
     case 'newList':
       if (list.status !== 'done') return;

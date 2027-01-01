@@ -75,6 +75,9 @@ function row(state: State, line: Line, plan: Plan) {
   );
 }
 
+const closing = (left: number) =>
+  left ? `Close this list? ${left} unticked item${left > 1 ? 's move' : ' moves'} to next week.` : 'Close this list?';
+
 export function listView(): Node[] {
   const state = view();
   const list = state.list;
@@ -98,7 +101,7 @@ export function listView(): Node[] {
     // A coordinator builds the list; the rest is the runner's.
   } else if (list.status === 'final' || list.status === 'shopping') {
     actions.push(
-      button('Done shopping', () => confirm('Close this list?') && dispatch({ type: 'finish', listId }), 'pri'),
+      button('Done shopping', () => confirm(closing(list.lines.filter((l) => !l.done).length)) && dispatch({ type: 'finish', listId }), 'pri'),
       button('Reopen to edit', () => dispatch({ type: 'reopen', listId })),
       button('Re-split unticked', () => dispatch({ type: 'resplit', listId, date })),
     );

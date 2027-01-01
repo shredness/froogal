@@ -299,6 +299,7 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
   });
   it('ignores a late change meant for an earlier list', () => {
     const s = finalized();
+    for (const lineId of ['a', 'b']) run(s, { type: 'tick', listId, lineId, done: true });
     run(s, { type: 'finish', listId });
     run(s, { type: 'newList', listId, newId: 'list-2' });
     add(s, 'z', 'mayo');
@@ -307,6 +308,7 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
   describe('next week', () => {
     const move = (s: State, lineId: string, to: 'this' | 'next', id = listId) => run(s, { type: 'moveLine', listId: id, lineId, to, date: DAY });
     const later = (s: State, lineId: string, text: string) => run(s, { type: 'addLine', listId, lineId, text, qty: 2, date: DAY, next: true });
+    const buy = (s: State, lineId: string) => run(s, { type: 'tick', listId, lineId, done: true });
     const nextList = (s: State) => {
       run(s, { type: 'finish', listId });
       run(s, { type: 'newList', listId, newId: 'list-2' });
@@ -319,6 +321,7 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
       later(s, 'c', 'chickpeas');
       expect(s.list.lines.map((l) => l.id)).toEqual(['b']);
       run(s, { type: 'resplit', listId, date: DAY });
+      buy(s, 'b');
       nextList(s);
       expect(s.list).toEqual({ id: 'list-2', status: 'open', lines: [
         { id: 'a', text: 'mayo', qty: 1, addedBy: 'Sam' },
@@ -344,6 +347,8 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
       const s = finalized();
       later(s, 'c', 'beans');
       later(s, 'd', 'tea');
+      buy(s, 'a');
+      buy(s, 'b');
       run(s, { type: 'finish', listId });
       run(s, { type: 'editLine', listId, lineId: 'c', text: 'chickpeas', qty: 3, date: DAY });
       run(s, { type: 'pickItem', listId, lineId: 'c', itemId: 'chick-e', date: DAY });
@@ -357,6 +362,7 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
     it('keeps what an offline phone sends after the next list was started', () => {
       const s = finalized();
       move(s, 'a', 'next');
+      buy(s, 'b');
       nextList(s);
       run(s, { type: 'editLine', listId, lineId: 'a', text: 'mayo', qty: 4, date: DAY });
       later(s, 'c', 'chickpeas');
@@ -364,6 +370,25 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
       move(s, 'a', 'next');
       expect(s.list.lines.map((l) => [l.id, l.qty])).toEqual([['a', 4], ['c', 2]]);
       expect(s.next).toBeUndefined();
+    });
+    it('gets what was not bought when the trip is closed', () => {
+      const s = finalized();
+      later(s, 'c', 'chickpeas');
+      run(s, { type: 'notHere', listId, lineId: 'b', date: DAY });
+      buy(s, 'a');
+      run(s, { type: 'finish', listId });
+      expect(s.list.lines.map((l) => l.id)).toEqual(['a']);
+      expect(s.next!.map((l) => l.id)).toEqual(['c', 'b']);
+      expect(s.next![1]).toEqual({ id: 'b', text: 'butter', qty: 1, addedBy: 'Sam' });
+    });
+    it('gives back what an offline phone had already bought', () => {
+      const s = finalized();
+      buy(s, 'b');
+      run(s, { type: 'finish', listId });
+      run(s, { type: 'tick', listId, lineId: 'a', done: true }, 'Alex');
+      expect(s.next).toEqual([]);
+      expect(s.list.status).toBe('done');
+      expect(line(s, 'a')).toMatchObject({ done: { by: 'Alex' }, plan: { priceKey: 'costco' } });
     });
     it('is open to coordinators', () => expect(allowed({ runner: false }, { type: 'moveLine' })).toBe(true));
   });

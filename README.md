@@ -71,6 +71,7 @@ The server reads four settings. The image and the example stack set them for you
   The screen stays on while a finalized list is open, where the browser allows it.
 - An item can wait for **Next week**: type it and press **Add to next week**, or tap a line and press **Move to next week**, even
   mid-trip. It leaves this trip's split and totals, and is on the list when a runner presses **Start a new list**. Anyone can do it.
+  Whatever is still unticked at **Done shopping** moves to next week by itself.
 - **Re-split unticked** works the split out again for what is left, for example after prices change mid-trip.
 - On a laptop the stores' lists sit side by side.
 - Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.
