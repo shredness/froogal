@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { receiptPrices, type Op } from '../shared/ops.ts';
 import type { ReceiptLine } from '../shared/receipts.ts';
+import type { PastList } from '../shared/pastlists.ts';
 import type { PricedItem } from '../shared/savings.ts';
 import { emptyState, type Offer, type State } from '../shared/types.ts';
 
@@ -23,6 +24,8 @@ const SESSION_TTL = 365 * DAY;
 const PIN_TRIES = 5;
 /** Past prices kept for one item in one price group. */
 export const HISTORY_MAX = 50;
+/** Past lists sent in one go. */
+export const LISTS_PAGE = 20;
 
 export interface Member {
   id: number;
@@ -85,14 +88,15 @@ const EXPIRED = 'That link or code has expired or was already used.';
 
 function migrate(db: DatabaseSync) {
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version >= 5) return;
+  if (version >= 6) return;
   db.exec('BEGIN IMMEDIATE');
   try {
     if (version < 2) addSessions(db);
     if (version < 3) addHistory(db);
     if (version < 4) addRoles(db);
     addPurchases(db);
-    db.exec('PRAGMA user_version = 5');
+    addLists(db);
+    db.exec('PRAGMA user_version = 6');
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
@@ -103,6 +107,11 @@ function migrate(db: DatabaseSync) {
 /** Every receipt brought in, kept whole for spotting what the family buys again and again. */
 function addPurchases(db: DatabaseSync) {
   db.exec('CREATE TABLE IF NOT EXISTS purchases (id TEXT PRIMARY KEY, price_key TEXT NOT NULL, date TEXT NOT NULL, lines TEXT NOT NULL, by TEXT NOT NULL)');
+}
+
+/** Every finished list, kept whole when the next one is started. */
+function addLists(db: DatabaseSync) {
+  db.exec('CREATE TABLE IF NOT EXISTS lists (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, list TEXT NOT NULL)');
 }
 
 /** Everyone already in the family keeps doing everything they could before. */
@@ -325,6 +334,19 @@ export function openDb(dir: string) {
         const offer = state.items.find((i) => i.id === itemId)?.offers[priceKey];
         if (offer) record(db, itemId, priceKey, offer, by);
       }
+    },
+
+    /** Keep a finished list. Call from inside `apply`. */
+    keepList(list: PastList) {
+      db.prepare('INSERT OR IGNORE INTO lists (id, list) VALUES (?, ?)').run(list.id, JSON.stringify(list));
+    },
+
+    /** Past lists, newest first. `before` in the answer asks for the next page, and is missing on the last. */
+    pastLists(before = Number.MAX_SAFE_INTEGER): { lists: PastList[]; before?: number } {
+      const rows = db.prepare('SELECT n, list FROM lists WHERE n < ? ORDER BY n DESC LIMIT ?').all(before, LISTS_PAGE + 1) as unknown as
+        { n: number; list: string }[];
+      const page = rows.slice(0, LISTS_PAGE);
+      return { lists: page.map((r) => JSON.parse(r.list) as PastList), ...(rows.length > LISTS_PAGE ? { before: page.at(-1)!.n } : {}) };
     },
 
     /** Every receipt brought in, oldest first, for reading what the family buys again and again. */

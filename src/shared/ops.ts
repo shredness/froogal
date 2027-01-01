@@ -263,6 +263,7 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       if (list.status === 'open') return;
       list.status = 'open';
       delete list.finalizedOn;
+      delete list.finished;
       // Ticked lines keep the record of where they were bought.
       for (const line of list.lines) {
         if (line.done) continue;
@@ -287,6 +288,7 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
     case 'finish':
       if (list.status !== 'final' && list.status !== 'shopping') return;
       list.status = 'done';
+      list.finished = ctx.at;
       // What was not bought is still needed. None is dropped, even past the usual limit.
       for (const line of list.lines.filter((l) => !l.done)) putOff(state, line);
       return;

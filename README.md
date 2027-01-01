@@ -169,6 +169,14 @@ Products paired with the same price-book item count together across stores, and 
 Ones that look due and are not on the list are ticked; **Add ticked to the list** adds them. Nothing is added on its own.
 Anything not bought for three of its usual gaps (or a year) moves under **No longer bought**.
 
+## Past lists
+
+**Past lists** on the List tab shows every finished list, newest first: what was on it, the store each item was bought at, who
+got it, and the prices the list had. Anyone in the family can open it. **Add** puts one item on the list again and **Add all
+again** the whole list, skipping what is already there; once the list is finalized they go to next week's instead. A list is
+kept from **Done shopping** on. Reopen it and it is the current list again. Items moved to next week show on the list they end
+up bought from.
+
 ## Savings
 
 **Savings** on the List tab says what splitting your shopping really saved, per trip and per month. It is worked out from
