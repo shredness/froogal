@@ -146,6 +146,8 @@ export interface State {
   stores: Store[];
   items: Item[];
   list: ShoppingList;
+  /** Put off until next week. These become the next list when it is started. */
+  next?: Line[];
   maxStops: number | null;
   /** A stop that saves less than this (dollars) is folded into the others. */
   minStopSavings?: number | null;

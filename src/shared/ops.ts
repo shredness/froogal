@@ -9,10 +9,11 @@ import { SOURCES, UNITS, type Item, type Line, type Offer, type Pack, type State
 // them in arrival order, so two people never overwrite each other's whole list.
 
 export type Action =
-  | { type: 'addLine'; listId: string; lineId: string; text: string; qty: number; date: string }
+  | { type: 'addLine'; listId: string; lineId: string; text: string; qty: number; date: string; /** Straight onto next week's list. */ next?: true }
   | { type: 'editLine'; listId: string; lineId: string; text: string; qty: number; date: string }
   | { type: 'pickItem'; listId: string; lineId: string; itemId: string; date: string }
   | { type: 'removeLine'; listId: string; lineId: string }
+  | { type: 'moveLine'; listId: string; lineId: string; to: 'this' | 'next'; date: string }
   | { type: 'tick'; listId: string; lineId: string; done: boolean }
   | { type: 'notHere'; listId: string; lineId: string; date: string }
   | { type: 'setReady'; listId: string; ready: boolean }
@@ -72,6 +73,14 @@ function relock(state: State, line: Line, date: string) {
     }
   }
   line.plan = free;
+}
+
+/** Take a line off this trip and onto next week's list. */
+function putOff(state: State, line: Line) {
+  state.list.lines = state.list.lines.filter((l) => l !== line);
+  delete line.plan;
+  delete line.missing;
+  (state.next ??= []).push(line);
 }
 
 function lockUnticked(state: State, date: string) {
@@ -152,18 +161,37 @@ export function receiptPrices(state: State, op: Op): { itemId: string; priceKey:
 /** Apply an op in place. Ops that no longer make sense are ignored. */
 export function applyOp(state: State, op: Op, ctx: Context): void {
   const list = state.list;
-  if ('listId' in op && op.listId !== list.id) return;
   const find = (id: string) => list.lines.find((l) => l.id === id);
+  const later = (id: string) => state.next?.find((l) => l.id === id);
+  // A change meant for an earlier list is ignored, except to a line put off from it that is on this list now.
+  const earlier = 'listId' in op && op.listId !== list.id;
+  if (earlier) {
+    const carried = (op.type === 'editLine' || op.type === 'pickItem' || op.type === 'removeLine') && (find(op.lineId) || later(op.lineId));
+    if (!carried && !(op.type === 'addLine' && op.next)) return;
+  }
 
   switch (op.type) {
     case 'addLine': {
-      if (list.status === 'done' || find(op.lineId) || list.lines.length >= MAX_LINES) return;
+      if (find(op.lineId) || later(op.lineId)) return;
       const line: Line = { id: op.lineId, text: op.text, qty: op.qty, addedBy: ctx.by };
+      // "Next week" sent late, after that list was started, means the list that is open now.
+      if (op.next && (!earlier || list.status === 'done')) {
+        if ((state.next?.length ?? 0) < MAX_LINES) (state.next ??= []).push(line);
+        return;
+      }
+      if (list.status === 'done' || list.lines.length >= MAX_LINES) return;
       list.lines.push(line);
       relock(state, line, op.date);
       return;
     }
     case 'editLine': {
+      const waiting = later(op.lineId);
+      if (waiting) {
+        if (waiting.text !== op.text) delete waiting.itemId;
+        waiting.text = op.text;
+        waiting.qty = op.qty;
+        return;
+      }
       const line = find(op.lineId);
       if (!line || line.done || list.status === 'done') return;
       if (line.text !== op.text) delete line.itemId;
@@ -173,6 +201,11 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       return;
     }
     case 'pickItem': {
+      const waiting = later(op.lineId);
+      if (waiting) {
+        waiting.itemId = op.itemId;
+        return;
+      }
       const line = find(op.lineId);
       if (!line || line.done || list.status === 'done') return;
       line.itemId = op.itemId;
@@ -180,9 +213,35 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       return;
     }
     case 'removeLine':
-      if (list.status !== 'done') list.lines = list.lines.filter((l) => l.id !== op.lineId);
+      if (later(op.lineId)) state.next = state.next!.filter((l) => l.id !== op.lineId);
+      else if (list.status !== 'done') list.lines = list.lines.filter((l) => l.id !== op.lineId);
       return;
+    case 'moveLine': {
+      if (op.to === 'next') {
+        // Allowed on a finished list too, so a phone that was offline does not lose the item.
+        const line = find(op.lineId);
+        if (!line || line.done || (state.next?.length ?? 0) >= MAX_LINES) return;
+        putOff(state, line);
+        return;
+      }
+      const line = later(op.lineId);
+      if (!line || list.status === 'done' || list.lines.length >= MAX_LINES) return;
+      state.next = state.next!.filter((l) => l !== line);
+      list.lines.push(line);
+      relock(state, line, op.date);
+      return;
+    }
     case 'tick': {
+      // Bought by a phone that was offline while someone else closed the trip or put the item off.
+      const bought = op.done && list.status !== 'open' && later(op.lineId);
+      if (bought) {
+        state.next = state.next!.filter((l) => l !== bought);
+        list.lines.push(bought);
+        relock(state, bought, ctx.at.slice(0, 10));
+        bought.done = { by: ctx.by, at: ctx.at };
+        if (list.status === 'final') list.status = 'shopping';
+        return;
+      }
       const line = find(op.lineId);
       if (!line || (list.status !== 'final' && list.status !== 'shopping')) return;
       if (op.done) line.done ??= { by: ctx.by, at: ctx.at };
@@ -226,10 +285,15 @@ export function applyOp(state: State, op: Op, ctx: Context): void {
       else delete list.ready;
       return;
     case 'finish':
-      if (list.status === 'final' || list.status === 'shopping') list.status = 'done';
+      if (list.status !== 'final' && list.status !== 'shopping') return;
+      list.status = 'done';
+      // What was not bought is still needed. None is dropped, even past the usual limit.
+      for (const line of list.lines.filter((l) => !l.done)) putOff(state, line);
       return;
     case 'newList':
-      if (list.status === 'done') state.list = { id: op.newId, status: 'open', lines: [] };
+      if (list.status !== 'done') return;
+      state.list = { id: op.newId, status: 'open', lines: state.next ?? [] };
+      delete state.next;
       return;
     case 'putItem': {
       const old = state.items.find((i) => i.id === op.item.id);
@@ -383,10 +447,11 @@ const line = { listId: id, lineId: id };
 const text = { text: str(120, 1), qty: int(1, 99), date };
 
 const ACTIONS: Record<Action['type'], Record<string, Check>> = {
-  addLine: { ...line, ...text },
+  addLine: { ...line, ...text, next: optional((v) => v === true) },
   editLine: { ...line, ...text },
   pickItem: { ...line, itemId: id, date },
   removeLine: line,
+  moveLine: { ...line, to: oneOf(['this', 'next']), date },
   tick: { ...line, done: bool },
   setReady: { listId: id, ready: bool },
   notHere: { ...line, date },

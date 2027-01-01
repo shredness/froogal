@@ -75,6 +75,9 @@ function row(state: State, line: Line, plan: Plan) {
   );
 }
 
+const closing = (left: number) =>
+  left ? `Close this list? ${left} unticked item${left > 1 ? 's move' : ' moves'} to next week.` : 'Close this list?';
+
 export function listView(): Node[] {
   const state = view();
   const list = state.list;
@@ -98,7 +101,7 @@ export function listView(): Node[] {
     // A coordinator builds the list; the rest is the runner's.
   } else if (list.status === 'final' || list.status === 'shopping') {
     actions.push(
-      button('Done shopping', () => confirm('Close this list?') && dispatch({ type: 'finish', listId }), 'pri'),
+      button('Done shopping', () => confirm(closing(list.lines.filter((l) => !l.done).length)) && dispatch({ type: 'finish', listId }), 'pri'),
       button('Reopen to edit', () => dispatch({ type: 'reopen', listId })),
       button('Re-split unticked', () => dispatch({ type: 'resplit', listId, date })),
     );
@@ -151,13 +154,25 @@ export function listView(): Node[] {
       h('ul', {}, ...rest.map((l) => row(state, l, planOf(l)))),
     ));
   }
+  const next = state.next ?? [];
+  if (next.length) {
+    receipts.append(h('section', { class: 'receipt later' },
+      h('h2', {}, 'Next week'),
+      h('p', { class: 'hint' }, 'Not part of this trip. These start the next list.'),
+      h('ul', {}, ...next.map((l) => h('li', { class: 'ln' },
+        h('button', { type: 'button', class: 'what', onclick: () => editLine(l) },
+          h('span', { class: 'name' }, l.text, l.qty > 1 && ` ×${l.qty}`),
+          h('span', { class: 'detail' }, `Added by ${l.addedBy}`)),
+      ))),
+    ));
+  }
   return out;
 }
 
-export function addLines(textBlock: string) {
+export function addLines(textBlock: string, next = false) {
   const listId = view().list.id;
   const actions: Action[] = textBlock.split('\n').map((l) => l.trim()).filter(Boolean).map((raw) => ({
-    type: 'addLine', listId, lineId: uid(), date: today(), ...parseLine(raw),
+    type: 'addLine', listId, lineId: uid(), date: today(), ...parseLine(raw), ...(next ? { next } : {}),
   }));
   if (actions.length) dispatch(...actions);
 }

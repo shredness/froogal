@@ -26,7 +26,9 @@ function render() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
     b.hidden = !runner && (b.dataset.tab === 'prices' || b.dataset.tab === 'stores');
   }
-  $('#addForm').hidden = tab !== 'list' || data.base.list.status === 'done';
+  $('#addForm').hidden = tab !== 'list';
+  // Once shopping is done, what comes to mind is for the next list.
+  $('#addNow').hidden = data.base.list.status === 'done';
   $('#zipForm').hidden = tab !== 'stores';
   for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) {
     b.setAttribute('aria-current', String(b.dataset.tab === tab));
@@ -70,7 +72,7 @@ function status() {
 $('#addForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const box = $<HTMLTextAreaElement>('#addBox');
-  addLines(box.value);
+  addLines(box.value, (e as SubmitEvent).submitter?.id === 'addNext');
   box.value = '';
 });
 
