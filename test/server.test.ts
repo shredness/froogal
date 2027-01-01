@@ -178,6 +178,22 @@ describe('server', () => {
     expect(await history()).toEqual([]);
   });
 
+  it('works out savings from receipts and saved prices, for members only', async () => {
+    const line = (code: string, amount: number) => ({ code, text: code, qty: 1, amount, savings: 0 });
+    await post('/api/sync', { ops: [
+      { id: 'sx', type: 'setStores', stores: ['market', 'corner'].map((id) => ({ id, name: id, chain: id, address: '', priceKey: id })) },
+      { id: 's0', type: 'putItem', item: { id: 'jam', brand: '', product: 'jam', variant: '', aliases: '', perishable: false, genericOk: true } },
+      { id: 's1', type: 'addReceipt', receiptId: 'r1', priceKey: 'market', date: '2026-12-01', lines: [line('JAM 10OZ', 5)] },
+      { id: 's2', type: 'linkCode', priceKey: 'market', code: 'JAM 10OZ', link: { itemId: 'jam', size: 10, unit: 'oz' } },
+      { id: 's3', type: 'addReceipt', receiptId: 'r2', priceKey: 'corner', date: '2026-12-20', lines: [line('JAM', 3)] },
+      { id: 's4', type: 'linkCode', priceKey: 'corner', code: 'JAM', link: { itemId: 'jam', size: 10, unit: 'oz' } },
+    ] }, owner);
+    const { trips } = await json(post('/api/savings', {}, owner));
+    expect(trips.map((t: any) => [t.from, t.best, t.saved])).toEqual([['2026-12-20', 'corner', 0], ['2026-12-01', 'corner', -2]]);
+    expect((await post('/api/savings', {})).status).toBe(401);
+    await post('/api/sync', { ops: [{ id: 's5', type: 'setStores', stores: [] }] }, owner);
+  });
+
   it('cuts off a removed phone', async () => {
     await post('/api/remove', { id: 2 }, owner);
     expect((await post('/api/sync', {}, guest)).status).toBe(401);

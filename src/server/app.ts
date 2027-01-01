@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join, normalize, sep } from 'node:path';
 import { applyOp, isOp, type Op } from '../shared/ops.ts';
 import { allowed } from '../shared/roles.ts';
+import { savings } from '../shared/savings.ts';
 import type { Db, Member } from './db.ts';
 
 export interface Config {
@@ -159,6 +160,8 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
     }
 
     if (path === '/api/purchases') return send(res, 200, { purchases: db.allPurchases() });
+
+    if (path === '/api/savings') return send(res, 200, { trips: savings(db.read().state, db.allPurchases(), db.allPrices()) });
 
     if (path === '/api/invite') {
       if (!member.owner) throw new HttpError(403, 'Only the owner can invite');

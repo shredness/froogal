@@ -50,7 +50,7 @@ export function keyLabel(stores: Store[], key: string): string {
   return group.length > 1 ? group[0]!.chain || group[0]!.name : group[0]!.name;
 }
 
-const isCostco = (stores: Store[], key: string) =>
+export const isCostco = (stores: Store[], key: string) =>
   stores.some((s) => s.priceKey === key && /costco/i.test(s.chain || s.name));
 
 interface Candidate extends Priced {
