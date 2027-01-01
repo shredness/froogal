@@ -15,7 +15,7 @@ export function staplesDialog(redraw: () => void) {
     const date = today();
     const all = staples(purchases, state.codes ?? [], state.items, date);
     const open = state.list.status === 'open';
-    const onList = state.list.lines.filter((l) => !l.done).map((l) => ({ text: l.text, itemId: l.itemId ?? l.plan?.itemId }));
+    const onList = [...state.list.lines.filter((l) => !l.done), ...(state.next ?? [])].map((l) => ({ text: l.text, itemId: l.itemId ?? l.plan?.itemId }));
     const due = dueStaples(all, date, onList);
     const dueAnyway = new Set(dueStaples(all, date, []));
     const later = all.filter((s) => !s.stopped && !dueAnyway.has(s));

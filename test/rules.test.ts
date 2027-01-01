@@ -304,6 +304,69 @@ it('stays in shopping when refinalized with ticks', () => {    const s = finaliz
     add(s, 'z', 'mayo');
     expect(s.list).toMatchObject({ id: 'list-2', lines: [] });
   });
+  describe('next week', () => {
+    const move = (s: State, lineId: string, to: 'this' | 'next', id = listId) => run(s, { type: 'moveLine', listId: id, lineId, to, date: DAY });
+    const later = (s: State, lineId: string, text: string) => run(s, { type: 'addLine', listId, lineId, text, qty: 2, date: DAY, next: true });
+    const nextList = (s: State) => {
+      run(s, { type: 'finish', listId });
+      run(s, { type: 'newList', listId, newId: 'list-2' });
+    };
+
+    it('takes a line off this trip and starts the next list with it', () => {
+      const s = finalized();
+      run(s, { type: 'notHere', listId, lineId: 'a', date: DAY });
+      move(s, 'a', 'next');
+      later(s, 'c', 'chickpeas');
+      expect(s.list.lines.map((l) => l.id)).toEqual(['b']);
+      run(s, { type: 'resplit', listId, date: DAY });
+      nextList(s);
+      expect(s.list).toEqual({ id: 'list-2', status: 'open', lines: [
+        { id: 'a', text: 'mayo', qty: 1, addedBy: 'Sam' },
+        { id: 'c', text: 'chickpeas', qty: 2, addedBy: 'Sam' },
+      ] });
+      expect(s.next).toBeUndefined();
+    });
+    it('can come back, and is priced if the list is already finalized', () => {
+      const s = finalized();
+      move(s, 'a', 'next');
+      move(s, 'a', 'this');
+      expect(s.next).toEqual([]);
+      expect(line(s, 'a').plan!.priceKey).toBe('costco');
+    });
+    it('leaves a bought line where it is', () => {
+      const s = finalized();
+      run(s, { type: 'tick', listId, lineId: 'a', done: true });
+      move(s, 'a', 'next');
+      expect(line(s, 'a').done).toBeDefined();
+      expect(s.next).toBeUndefined();
+    });
+    it('can be edited, matched and removed while it waits, even after shopping', () => {
+      const s = finalized();
+      later(s, 'c', 'beans');
+      later(s, 'd', 'tea');
+      run(s, { type: 'finish', listId });
+      run(s, { type: 'editLine', listId, lineId: 'c', text: 'chickpeas', qty: 3, date: DAY });
+      run(s, { type: 'pickItem', listId, lineId: 'c', itemId: 'chick-e', date: DAY });
+      run(s, { type: 'removeLine', listId, lineId: 'd' });
+      later(s, 'e', 'mayo');
+      expect(s.next).toEqual([
+        { id: 'c', text: 'chickpeas', qty: 3, itemId: 'chick-e', addedBy: 'Sam' },
+        { id: 'e', text: 'mayo', qty: 2, addedBy: 'Sam' },
+      ]);
+    });
+    it('keeps what an offline phone sends after the next list was started', () => {
+      const s = finalized();
+      move(s, 'a', 'next');
+      nextList(s);
+      run(s, { type: 'editLine', listId, lineId: 'a', text: 'mayo', qty: 4, date: DAY });
+      later(s, 'c', 'chickpeas');
+      // Already put off once: a second phone saying so does not push it another week.
+      move(s, 'a', 'next');
+      expect(s.list.lines.map((l) => [l.id, l.qty])).toEqual([['a', 4], ['c', 2]]);
+      expect(s.next).toBeUndefined();
+    });
+    it('is open to coordinators', () => expect(allowed({ runner: false }, { type: 'moveLine' })).toBe(true));
+  });
 });
 
 describe('op validation', () => {
@@ -312,6 +375,11 @@ describe('op validation', () => {
   it('accepts the planning settings', () => {
     expect(isOp({ id: 'x', type: 'setMinStopSavings', value: 5 })).toBe(true);
     expect(isOp({ id: 'x', type: 'setBulkRatio', value: null })).toBe(true);
+  });
+  it('accepts next week ops', () => {
+    expect(isOp({ ...ok, next: true })).toBe(true);
+    expect(isOp({ id: 'x', type: 'moveLine', listId: 'l', lineId: 'a', to: 'next', date: DAY })).toBe(true);
+    expect(isOp({ id: 'x', type: 'moveLine', listId: 'l', lineId: 'a', to: 'never', date: DAY })).toBe(false);
   });
   it.each([
     ['unknown type', { ...ok, type: 'dropTables' }],

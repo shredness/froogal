@@ -69,6 +69,8 @@ The server reads four settings. The image and the example stack set them for you
 - In the store, a runner ticks items off (it works with no signal and syncs later). **Not here** moves an item the shelf did not have
   to the next-best store, staying within the stops you are already making when a stop limit is set. Reopening the list forgets those.
   The screen stays on while a finalized list is open, where the browser allows it.
+- An item can wait for **Next week**: type it and press **Add to next week**, or tap a line and press **Move to next week**, even
+  mid-trip. It leaves this trip's split and totals, and is on the list when a runner presses **Start a new list**. Anyone can do it.
 - **Re-split unticked** works the split out again for what is left, for example after prices change mid-trip.
 - On a laptop the stores' lists sit side by side.
 - Add another device of your own from the **Family** tab: type the 8-character code on the new device within 10 minutes.

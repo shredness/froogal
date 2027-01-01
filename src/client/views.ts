@@ -151,13 +151,25 @@ export function listView(): Node[] {
       h('ul', {}, ...rest.map((l) => row(state, l, planOf(l)))),
     ));
   }
+  const next = state.next ?? [];
+  if (next.length) {
+    receipts.append(h('section', { class: 'receipt later' },
+      h('h2', {}, 'Next week'),
+      h('p', { class: 'hint' }, 'Not part of this trip. These start the next list.'),
+      h('ul', {}, ...next.map((l) => h('li', { class: 'ln' },
+        h('button', { type: 'button', class: 'what', onclick: () => editLine(l) },
+          h('span', { class: 'name' }, l.text, l.qty > 1 && ` ×${l.qty}`),
+          h('span', { class: 'detail' }, `Added by ${l.addedBy}`)),
+      ))),
+    ));
+  }
   return out;
 }
 
-export function addLines(textBlock: string) {
+export function addLines(textBlock: string, next = false) {
   const listId = view().list.id;
   const actions: Action[] = textBlock.split('\n').map((l) => l.trim()).filter(Boolean).map((raw) => ({
-    type: 'addLine', listId, lineId: uid(), date: today(), ...parseLine(raw),
+    type: 'addLine', listId, lineId: uid(), date: today(), ...parseLine(raw), ...(next ? { next } : {}),
   }));
   if (actions.length) dispatch(...actions);
 }

@@ -31,7 +31,10 @@
       <form id="addForm">
         <label class="field"><span>Add items, one per line. A number in front is how many packs.</span>
           <textarea id="addBox" rows="2" placeholder="mayo&#10;2 fage"></textarea></label>
-        <button class="pri">Add to list</button>
+        <div class="row">
+          <button class="pri" id="addNow">Add to list</button>
+          <button id="addNext">Add to next week</button>
+        </div>
       </form>
       <form id="zipForm" hidden>
         <label class="field"><span>Find stores by zip code</span>

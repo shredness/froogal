@@ -173,6 +173,11 @@ export function editItem(id: string | undefined, preset: Partial<Item> = {}, cre
 export function editLine(line: Line) {
   const state = view();
   const listId = state.list.id;
+  const waiting = !!state.next?.some((l) => l.id === line.id);
+  const move = (to: 'this' | 'next') => {
+    dispatch({ type: 'moveLine', listId, lineId: line.id, to, date: today() });
+    closeDialog();
+  };
   const text = input(line.text, { maxlength: 120, required: true });
   const qty = input(line.qty, { type: 'number', min: 1, max: 99, inputmode: 'numeric' });
   const match = matchItems(line.text, state.items);
@@ -205,6 +210,8 @@ export function editLine(line: Line) {
       h('div', { class: 'pair wide' }, field('Item', text), field('Packs', qty)),
       h('div', { class: 'row' },
         h('button', { class: 'pri' }, 'Save'),
+        !waiting && button('Move to next week', () => move('next')),
+        waiting && state.list.status !== 'done' && button('Move to this week', () => move('this')),
         button('Remove from list', () => { dispatch({ type: 'removeLine', listId, lineId: line.id }); closeDialog(); }),
       ),
     ),
