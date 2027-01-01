@@ -116,3 +116,9 @@ details > summary { cursor: pointer; margin-bottom: 6px; }
 .month[open] > summary b:first-child::before { content: '▾ '; }
 .save.loss { background: var(--warn); color: light-dark(#fff, #07130d); }
 .month > summary .hint { margin: 0 auto 0 0; }
+
+/* A past line: what it was, and a way to get it again. */
+.history li.again { flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; }
+.again > div { display: grid; }
+.again > div span { color: var(--mut); font-size: 13px; }
+.again button { min-height: 36px; flex: none; }

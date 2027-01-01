@@ -138,6 +138,8 @@ export interface ShoppingList {
   status: ListStatus;
   lines: Line[];
   finalizedOn?: string;
+  /** When shopping was done. Cleared when the list is reopened. */
+  finished?: string;
   /** A coordinator marked the list ready for the runner. Cleared when it is finalized. */
   ready?: { by: string; at: string };
 }

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { applyOp, isOp, type Op } from '../shared/ops.ts';
+import { pastList } from '../shared/pastlists.ts';
 import { allowed } from '../shared/roles.ts';
 import { savings } from '../shared/savings.ts';
 import type { Db, Member } from './db.ts';
@@ -142,8 +143,11 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
       let current;
       try {
         current = db.apply(valid, (state, op) => {
+          // Starting a new list is the last time the finished one is seen whole.
+          const past = op.type === 'newList' ? pastList(state, at) : null;
           applyOp(state, op, { by: member.name, at });
           db.trackPrices(state, op, member.name);
+          if (past && state.list.id !== past.id) db.keepList(past);
         }, MAX_STATE);
       } catch (e) {
         if (e instanceof RangeError) throw new HttpError(413, 'The family data is full');
@@ -160,6 +164,11 @@ export function createApp({ db, webRoot, publicUrl }: Config) {
     }
 
     if (path === '/api/purchases') return send(res, 200, { purchases: db.allPurchases() });
+
+    if (path === '/api/lists') {
+      if (body.before !== undefined && !Number.isSafeInteger(body.before)) throw new HttpError(400, 'Bad request');
+      return send(res, 200, db.pastLists(body.before as number | undefined));
+    }
 
     if (path === '/api/savings') return send(res, 200, { trips: savings(db.read().state, db.allPurchases(), db.allPrices()) });
 
